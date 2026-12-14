@@ -10,7 +10,7 @@ and the metadata around them, sliceable and pivotable, with box art and a SQL co
 | | Local explorer | Live site |
 |---|---|---|
 | Data | your `romdb.db`, live | the latest weekly catalogue, rebuilt within hours of romgi publishing it |
-| Box art | yes | yes, loaded from libretro and GameTDB while you look |
+| Box art | yes | yes, loaded from GameTDB (and libretro, for catalogues up to October 2026) while you look |
 | SQL console | on the real database, file names and URLs included | in your browser, on a copy with the download links emptied (about 40 MB, downloaded the first time you run a query) |
 | File names, URLs, torrent paths, CSV of a whole slice | yes | no |
 | Needs | Python 3.9+ (standard library only) | a browser (a desktop one for the SQL console) |
@@ -30,16 +30,19 @@ It listens on `127.0.0.1` only and opens the database read-only.
 
 ## What is in it
 
-- **Overview** starts with eight hand-picked collections (mirrored everywhere, achievement hunters, cartridge classics, prototypes and
-  betas, and more; each sets the filters for you) and a daily shelf of six covers, then the treemap of platforms, source mix, regions,
-  size classes, release flags, link types, formats and coverage.
+- **Overview** starts with up to eight hand-picked collections (mirrored everywhere, achievement hunters, cartridge classics, prototypes
+  and betas, and more; each sets the filters for you; one that matches nothing in the catalogue shown is left out, as the cartridge
+  classics and the disc era are while the catalogue has no covers for those platforms) and a daily shelf of six covers, then the
+  treemap of platforms, source mix, regions, size classes, release flags, link types, formats and coverage.
 - **Dice** pivot any two dimensions (platform by source, brand by region, flags by brand, ...), as raw values, shares, or versus expected.
 - **Browse** virtual table over 241k entries (grouped into 172k titles by default: a game's regions, revisions and discs are one row with a
   ×N chip, and its card lists the other editions) or 400k links, a box-art gallery (most achievements first, or A to Z, most sources, largest),
-  and a catalogue-card drawer for every entry (for a game whose cover comes from libretro, also its title screen and an in-game picture when libretro has them).
+  and a catalogue-card drawer for every entry (for a game whose cover comes from libretro, also its title screen and an in-game picture when libretro has them;
+  only catalogues up to October 2026 have such covers).
 - **Sources** health, which combinations of sources offer each entry, torrent packs, and the catalogue size over the weekly snapshots.
-- **Reference facts** in hosted entry cards: genre, release year/month, developer, publisher and players where an exact libretro name or
-  serial matches. Unknown facts stay absent. Each card credits the pinned source and its CC BY-SA 4.0 licence; metadata loads separately,
+- **Reference facts** in hosted entry cards: genre, release year/month, developer, publisher and players where libretro has a record
+  under the exact No-Intro name of the entry's box art or of one of its links, or under its serial. Unknown facts stay absent, and so
+  does a fact two of an entry's names disagree on. Each card credits the pinned source and its CC BY-SA 4.0 licence; metadata loads separately,
   so an unavailable reference file leaves the catalogue usable.
 - **Links.** The address bar says what the page shows: `#browse?q=mario&f.plat=snes,gba&x.reg=jp&s=size&d=-1&c=<entry>` is a slice, a
   sort and an open card. Filter values are ids and names, so a link keeps its meaning when the catalogue is rebuilt (a name that is gone
@@ -105,10 +108,10 @@ workflows in a public repository after 60 days without repository activity. The 
 should count as activity; if the schedule is ever disabled, re-enable it from the Actions tab. To build the same site yourself:
 
 ```bash
-python3 build_dataset.py --db data/romdb.db --version-json data/version.json --out dist/dataset.snapshot.json.gz --art-out dist/art.snapshot.json.gz
+python3 build_dataset.py --db data/romdb.db --version-json data/version.json --out dist/dataset.snapshot.json.gz --art-out dist/art.snapshot.json.gz --names-out dist/names.snapshot.json.gz
 python3 livedb.py data/romdb.db dist/livedb.sqlite.gz --gzip
-python3 reference.py fetch --art dist/art.snapshot.json.gz --out data/reference
-python3 reference.py build --dataset dist/dataset.snapshot.json.gz --art dist/art.snapshot.json.gz --ref data/reference --out dist/meta.snapshot.json.gz
+python3 reference.py fetch --art dist/art.snapshot.json.gz --dataset dist/dataset.snapshot.json.gz --out data/reference
+python3 reference.py build --dataset dist/dataset.snapshot.json.gz --art dist/art.snapshot.json.gz --names dist/names.snapshot.json.gz --ref data/reference --out dist/meta.snapshot.json.gz
 python3 bundle.py --dataset dist/dataset.snapshot.json.gz --art dist/art.snapshot.json.gz --reference dist/meta.snapshot.json.gz --live-db dist/livedb.sqlite.gz --pages --out-dir site
 python3 -m http.server --directory site 8790                                          # then open http://localhost:8790
 ```
@@ -122,7 +125,8 @@ build_dataset.py    romdb.db -> compact columnar dataset (+ schema, profiles, qu
 drift.py            guards: stops on a catalogue format it does not read, holds back a newest catalogue that is unfinished
 livedb.py           romdb.db -> the link-free copy the hosted SQL console runs on
 vendor_sqljs.py     fetches sql.js for the hosted site, verified against a pinned hash
-reference.py        exact name/serial joins to pinned libretro metadata; source, licence and catalogue-order binding travel with the overlay
+reference.py        exact name/serial joins to pinned libretro metadata (box-art or link names, the platform-to-system table); source, licence
+                    and catalogue-order binding travel with the overlay
 bundle.py           builds the hosted site (--pages) or the single-file versions into dist/
 compose.py          assembles the page from web/
 pwa.py, icons.py    the web app manifest, the service worker's build id and file lists, and the app icons (drawn without an image library)
@@ -148,7 +152,9 @@ python3 tests/test_reference_overlay.py
 node tests/reference.test.js
 ```
 
-The real-catalogue reference audit checks field ranges, genre vocabulary, independent name/serial agreement and source samples.
+The real-catalogue reference audit (`python3 tests/test_reference.py data/reference/<commit> dist/dataset.snapshot.json.gz
+dist/art.snapshot.json.gz dist/names.snapshot.json.gz`) checks field ranges, genre vocabulary, independent name/serial agreement and
+source samples, on a catalogue with libretro box-art paths or without any.
 Browser checks cover English/Spanish cards and missing or stale overlays. Generated reference metadata is derived from
 [libretro-database](https://github.com/libretro/libretro-database/tree/fbeefcb46c2e1b20a7e2945f34a694a41b2d6f90),
 is attributed to its contributors and is shared under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
@@ -235,9 +241,11 @@ the typefaces Instrument Sans, JetBrains Mono and Pixelify Sans (SIL Open Font L
 The catalogue is distributed by romgi for use in romgi; its README says forks and derivative tools are not supported. The local
 explorer reads a copy you download yourself. The live site carries the catalogue's titles, platforms, sizes, source names and the
 paths of box-art images, and leaves out download URLs, file names, per-file torrent paths, magnets and infohashes (torrent packs
-appear by name, and the SQL copy numbers them pack-001, pack-002, ...). Box art is fetched by your browser from
-thumbnails.libretro.com and art.gametdb.com; GameTDB is sometimes slow or unreachable, in which case the card keeps its platform
-placeholder.
+appear by name, and the SQL copy numbers them pack-001, pack-002, ...). The links' names are read during the build only to join reference
+facts, and are not published. Box art is fetched by your browser from the host the catalogue names: art.gametdb.com, and, in catalogues
+up to 2026-10-25, thumbnails.libretro.com. From 2026-11-01 romgi's catalogue has no libretro paths at all (the 2026-10-04 one had 43,287,
+the cartridge and disc platforms' covers), so those platforms show their placeholder; on 2026-12-13 thumbnails.libretro.com answered 404
+for paths the older catalogues carried. GameTDB is sometimes slow or unreachable, in which case the card keeps its platform placeholder.
 
 The link-preview card (`web/og/og.png`) is rendered from `web/og/card.html`: open it in a browser at 1200 x 630 and take a screenshot.
 GitHub's own social preview for the repository can only be set by uploading an image in the repository's settings.
