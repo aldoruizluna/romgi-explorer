@@ -34,10 +34,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check reference parsing, exact catalogue binding and optional-file failure
+      - name: Check reference parsing, exact catalogue binding, optional-file failure and list matching
         run: |
           python3 tests/test_reference.py
           python3 tests/test_reference_overlay.py
+          python3 tests/test_lists.py
           node tests/reference.test.js
 
       - name: Check the folder browser (path safety, loopback-only bind, index, read-only browse)
