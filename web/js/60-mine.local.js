@@ -72,7 +72,7 @@ Hooks.start.push(Mine.start);
 Hooks.chips.push(i => {
   const D = App.D;
   if (!D.own) return '';
-  if (D.own[i]) return `<span class="own-chip" data-tip="${esc(__n(D.copies[i], 'In your collection: {n} file on the card is this entry.|In your collection: {n} files on the card are this entry.'))}">${esc(D.copies[i] > 1 ? __('owned ×{n}', { n: D.copies[i] }) : __('owned'))}</span>`;
+  if (D.own[i] & 1) return `<span class="own-chip" data-tip="${esc(__n(D.copies[i], 'In your collection: {n} file on the card is this entry.|In your collection: {n} files on the card are this entry.'))}">${esc(D.copies[i] > 1 ? __('owned ×{n}', { n: D.copies[i] }) : __('owned'))}</span>`;
   if (App.ui.browse.group !== false && D.famOwned[D.E.fam[i]]) return `<span class="own-chip other" data-tip="${esc(__('You own another edition of this title, not this one.'))}">${esc(__('other edition owned'))}</span>`;
   return '';
 });

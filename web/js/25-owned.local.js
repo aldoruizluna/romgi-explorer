@@ -66,7 +66,7 @@ function mineCoverage(S) {
     if (!vis(i)) continue;
     const r = rows[E.platform[i]], f = E.fam[i];
     r.entries++;
-    if (D.own[i]) { r.ownedEntries++; r.copies += D.copies[i]; }
+    if (D.own[i] & 1) { r.ownedEntries++; r.copies += D.copies[i]; }               // bit 0: this entry itself, not just its title
     if (!seen[f]) { seen[f] = 1; r.titles++; if (D.famOwned[f]) r.owned++; }
   }
   return rows;

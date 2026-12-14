@@ -287,6 +287,7 @@ print(json.dumps(serve.load_inventory(inventory.read(inv), "inventory.tsv")))`, 
     assert.ok(drawn.some(h => h.includes(text)), `the view should show "${text}"`);
   }
   for (let i = 0; i < E.n; i++) drawn.push(api.entryCells(i).title);                                         // Browse's rows, chips included
+  for (let i = 0; i < E.n; i++) assert.strictEqual(api.entryCells(i).title.includes('class="own-chip"'), copiesOf.has(i), `entry ${i}: the owned chip should be on exactly the entries the card holds`);
   assert.ok(drawn.some(h => h.includes('own-chip')) && drawn.some(h => h.includes('own-chip other')), 'no owned chip was drawn');
   drawn.push(api.Hooks.browseBar.map(f => f()).join(''));
   api.Mine.take({ loaded: false }); drawn.push(draw()); api.Mine.take({ loaded: false, error: 'line 2: the size must be a whole number of bytes' }); drawn.push(draw());
