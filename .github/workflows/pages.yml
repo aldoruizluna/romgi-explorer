@@ -93,14 +93,14 @@ jobs:
         run: python3 drift.py check data/romdb.db data/version.json
 
       - name: Build the dataset
-        run: python3 build_dataset.py --db data/romdb.db --version-json data/version.json --out dist/dataset.snapshot.json.gz --art-out dist/art.snapshot.json.gz
+        run: python3 build_dataset.py --db data/romdb.db --version-json data/version.json --out dist/dataset.snapshot.json.gz --art-out dist/art.snapshot.json.gz --names-out dist/names.snapshot.json.gz
 
       - name: Fetch the pinned reference metadata and bind it to this catalogue
         run: |
-          python3 reference.py fetch --art dist/art.snapshot.json.gz --out data/reference
-          python3 reference.py build --dataset dist/dataset.snapshot.json.gz --art dist/art.snapshot.json.gz --ref data/reference --out dist/meta.snapshot.json.gz
+          python3 reference.py fetch --art dist/art.snapshot.json.gz --dataset dist/dataset.snapshot.json.gz --out data/reference
+          python3 reference.py build --dataset dist/dataset.snapshot.json.gz --art dist/art.snapshot.json.gz --names dist/names.snapshot.json.gz --ref data/reference --out dist/meta.snapshot.json.gz
           REFERENCE_COMMIT=$(python3 -c 'import reference; print(reference.LIBRETRO_COMMIT)')
-          python3 tests/test_reference.py "data/reference/$REFERENCE_COMMIT" dist/dataset.snapshot.json.gz dist/art.snapshot.json.gz
+          python3 tests/test_reference.py "data/reference/$REFERENCE_COMMIT" dist/dataset.snapshot.json.gz dist/art.snapshot.json.gz dist/names.snapshot.json.gz
 
       - name: Check the dataset against SQL
         run: python3 tests/test_dataset.py data/romdb.db dist/dataset.snapshot.json.gz

@@ -208,7 +208,7 @@ def q(ident: str) -> str:
     return '"' + ident.replace('"', '""') + '"'
 
 
-def build(db_path, *, local=False, version_json=None, history_json=None, profiles=True, keep_slugs=False, keep_art=False, log=print) -> dict:
+def build(db_path, *, local=False, version_json=None, history_json=None, profiles=True, keep_slugs=False, keep_art=False, keep_names=False, log=print) -> dict:
     t0 = time.time()
     db_path = str(db_path)
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -468,6 +468,11 @@ def build(db_path, *, local=False, version_json=None, history_json=None, profile
         dataset["_slugs"] = [r[0] for r in erows]
     if keep_art:          # the hosted site loads these paths as a separate file, after the page is usable
         dataset["_art"] = e_art
+    if keep_names:        # the links' names, for reference.py to join on; build files only, never part of the site
+        names = collections.defaultdict(set)
+        for entry, name in cur.execute("SELECT entry, name FROM links WHERE name IS NOT NULL AND name <> ''"):
+            names[entry].add(name)
+        dataset["_names"] = [sorted(names.get(r[0], ())) for r in erows]
     con.close()
     log(f"built dataset in {time.time() - t0:.1f}s: {nE:,} entries, {nL:,} links, "
         f"{len(slug_x):,} slug exceptions, {len(fixes):,} mojibake titles")
@@ -706,11 +711,15 @@ def main():
     ap.add_argument("--out", help="write gzip'd JSON here")
     ap.add_argument("--local", action="store_true", help="include box-art URLs and enable server-only features")
     ap.add_argument("--art-out", help="also write the box-art paths of every entry here (gzip'd JSON list), for the hosted site")
+    ap.add_argument("--names-out", help="also write the names of every entry's links here (gzip'd JSON, bound to the catalogue's order), for "
+                                        "reference.py build --names; not part of the site")
     ap.add_argument("--no-profiles", action="store_true")
     ap.add_argument("--stats", action="store_true", help="print the gzip size of every section")
     a = ap.parse_args()
-    ds = build(a.db, local=a.local, version_json=a.version_json, history_json=a.history_json, profiles=not a.no_profiles, keep_art=bool(a.art_out))
+    ds = build(a.db, local=a.local, version_json=a.version_json, history_json=a.history_json, profiles=not a.no_profiles,
+               keep_art=bool(a.art_out or a.names_out), keep_names=bool(a.names_out))
     art = ds.pop("_art", None)
+    names = ds.pop("_names", None)
     raw = to_json_bytes(ds)
     gz = gzip.compress(raw, 9, mtime=0)
     print(f"json {len(raw) / 1e6:.2f} MB -> gzip {len(gz) / 1e6:.2f} MB")
@@ -731,6 +740,12 @@ def main():
         Path(a.art_out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.art_out).write_bytes(gzip.compress(to_json_bytes(art), 9, mtime=0))
         print(f"wrote {a.art_out}  ({sum(1 for x in art if x):,} of {len(art):,} entries have a path)")
+    if a.names_out:
+        import reference                       # only here: the dataset itself does not depend on the reference data
+        plat = [ds["dims"]["platforms"][p]["id"] for p in ds["entries"]["platform"]]
+        Path(a.names_out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.names_out).write_bytes(gzip.compress(to_json_bytes(reference.names_file(names, art, plat, ds["entries"]["rom"])), 9, mtime=0))
+        print(f"wrote {a.names_out}  ({sum(len(x) for x in names):,} link names for {sum(1 for x in names if x):,} entries)")
 
 
 if __name__ == "__main__":

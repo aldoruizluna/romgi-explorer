@@ -4,11 +4,14 @@ reference.py - say more about the games already in the catalogue, from a dataset
 
 Genre, release year and month, developer, publisher and the number of players come from libretro-database's metadat folder
 (https://github.com/libretro/libretro-database, CC BY-SA 4.0, pinned to one commit below). Each of its files lists a system's games by
-the No-Intro name, which is also the name in the box-art path the catalogue already stores for most entries from libretro, so an entry
-joins by that name or an exact serial on a known platform. Unknown entries stay unknown; no title guessing is used.
+the No-Intro name. Until October 2026 that was also the name in the libretro box-art path the catalogue stored for many entries; since
+the 2026-11-01 catalogue romgi publishes no libretro paths at all (only GameTDB ones), so an entry also joins by the names of its own
+links, which are the same No-Intro names (build_dataset.py --names-out writes them, bound to the catalogue's order), and by an exact
+serial. The platform's libretro system comes from the table below. Unknown entries stay unknown; no title guessing is used, and where
+two of an entry's names find records that disagree on a fact, that fact stays unknown.
 
-  python3 reference.py fetch --art dist/art.snapshot.json.gz --out data/reference
-  python3 reference.py build --dataset dist/dataset.snapshot.json.gz --art dist/art.snapshot.json.gz --ref data/reference --out dist/meta.snapshot.json.gz
+  python3 reference.py fetch --art dist/art.snapshot.json.gz --dataset dist/dataset.snapshot.json.gz --out data/reference
+  python3 reference.py build --dataset dist/dataset.snapshot.json.gz --art dist/art.snapshot.json.gz --names dist/names.snapshot.json.gz --ref data/reference --out dist/meta.snapshot.json.gz
 
 The result is its own file, loaded after the catalogue, so it can be dropped without touching anything else. It carries its source and
 the commit it was made from. The files are fetched from raw.githubusercontent.com; a file a system does not have (404) is remembered as
@@ -38,6 +41,24 @@ SOURCE = {"name": "libretro-database", "url": "https://github.com/libretro/libre
 FIELDS = ("genre", "developer", "publisher", "releaseyear", "releasemonth", "maxusers")      # the metadat folders used
 BOXART = "/Named_Boxarts/"
 
+# The libretro system each catalogue platform stands for, as libretro names it (its metadat files are named the same). Read off the
+# 2026-10-04 catalogue, the last one this explorer built that still carried libretro box-art paths: each of these platforms' paths
+# (43,287 in all) used this one system name, without exception, and it is the name romgi's own catalogue generator gave the platform
+# when that generator was still public. Platforms that never had a libretro path are not guessed at and stay out.
+LIBRETRO_SYSTEM = {
+    "32x": "Sega - 32X", "3do": "The 3DO Company - 3DO", "3ds": "Nintendo - Nintendo 3DS", "a26": "Atari - 2600", "a52": "Atari - 5200",
+    "a78": "Atari - 7800", "cdi": "Philips - CD-i", "cv": "Coleco - ColecoVision", "dc": "Sega - Dreamcast", "fbneo": "FBNeo - Arcade Games",
+    "fds": "Nintendo - Family Computer Disk System", "gb": "Nintendo - Game Boy", "gba": "Nintendo - Game Boy Advance",
+    "gbc": "Nintendo - Game Boy Color", "gc": "Nintendo - GameCube", "gg": "Sega - Game Gear", "intv": "Mattel - Intellivision",
+    "jag": "Atari - Jaguar", "lynx": "Atari - Lynx", "mame": "MAME", "min": "Nintendo - Pokemon Mini", "n64": "Nintendo - Nintendo 64",
+    "ndd": "Nintendo - Nintendo 64DD", "nds": "Nintendo - Nintendo DS", "nes": "Nintendo - Nintendo Entertainment System",
+    "ngcd": "SNK - Neo Geo CD", "pc98": "NEC - PC-98", "pcfx": "NEC - PC-FX", "ps1": "Sony - PlayStation", "ps2": "Sony - PlayStation 2",
+    "psp": "Sony - PlayStation Portable", "psv": "Sony - PlayStation Vita", "sat": "Sega - Saturn", "scd": "Sega - Mega-CD - Sega CD",
+    "smd": "Sega - Mega Drive - Genesis", "sms": "Sega - Master System - Mark III", "snes": "Nintendo - Super Nintendo Entertainment System",
+    "tg16": "NEC - PC Engine - TurboGrafx 16", "tgcd": "NEC - PC Engine CD - TurboGrafx-CD", "vb": "Nintendo - Virtual Boy",
+    "wii": "Nintendo - Wii", "wiiu": "Nintendo - Wii U", "x360": "Microsoft - Xbox 360", "xbox": "Microsoft - Xbox",
+}
+
 
 def unq(s: str) -> str:
     return urllib.parse.unquote(s)
@@ -55,6 +76,12 @@ def safe_system(name: str) -> bool:
 def systems_of(art: list[str]) -> list[str]:
     """The libretro systems whose box art the catalogue links to, as libretro names them (and as its metadat files are named)."""
     return sorted({name for p in art if p and BOXART in unq(p) if safe_system(name := unq(p).split(BOXART, 1)[0])})
+
+
+def systems_for(art: list[str], platforms: list[str]) -> list[str]:
+    """Every system the build reads: those the catalogue's libretro paths name, and those of the platforms it has entries on. A catalogue
+    with no libretro paths (every one since 2026-11-01) still has its platforms; one with neither has no systems, and gets no facts."""
+    return sorted(set(systems_of(art)) | {LIBRETRO_SYSTEM[p] for p in set(platforms) if p in LIBRETRO_SYSTEM})
 
 
 def entry_names(art: list[str]) -> list[tuple[str, str] | None]:
@@ -207,21 +234,36 @@ def year_ok(v: str) -> int:
     return int(v) if v.isdigit() and 1950 <= int(v) <= 2100 else 0
 
 
-def build(art: list[str], platforms: list[str], roms: list[str], ref: Path) -> dict:
+def agreed(records: list[dict[str, str]]) -> dict[str, str]:
+    """The facts every record that has them states alike. A fact one record lacks is no contradiction; two different values are, and the
+    fact stays unknown rather than picking one."""
+    out: dict[str, str] = {}
+    for k in sorted({k for r in records for k in r}):
+        values = {r[k] for r in records if k in r}
+        if len(values) == 1:
+            out[k] = values.pop()
+    return out
+
+
+def build(art: list[str], platforms: list[str], roms: list[str], ref: Path, links: list[list[str]] | None = None) -> dict:
     """The overlay: for each entry (same order as the catalogue), genre, year, month, developer, publisher and players, 0 where unknown.
     The strings live once in dims; the columns hold positions in them (1 and up; 0 is unknown). An entry joins by the name in its libretro
-    box-art path and, where the system's files carry serials (the PlayStation ones do), by its serial. Where both find a record, the serial's
-    leads (it names the very disc: a budget re-release has the serial and the year of the re-release) and the name's fills in what it lacks.
-    Nothing else is tried."""
+    box-art path, or else by the names of its links (`links`, one list per entry, when given), and, where the system's files carry serials
+    (the PlayStation ones do), by its serial. Where a serial and a name both find a record, the serial's leads (it names the very disc: a
+    budget re-release has the serial and the year of the re-release) and the name's fills in what it lacks. An entry's links are its dumps
+    ("(Japan)" and "(Japan) (En)" are two links of one entry); when several of their names find records, only the facts they agree on are
+    kept. Nothing else is tried."""
     n = len(art)
-    if len(platforms) != n or len(roms) != n:
+    if len(platforms) != n or len(roms) != n or (links is not None and len(links) != n):
         raise ValueError("reference input columns must have the same catalogue order and length")
     names = entry_names(art)
     votes: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
     for key, plat in zip(names, platforms):
         if key:
             votes[plat][key[0]] += 1
-    system_of = {p: c.most_common(1)[0][0] for p, c in votes.items()}              # the libretro system that stands for a platform
+    # the libretro system that stands for a platform: the one its own box-art paths name, where it still has any, else the table's
+    system_of = {p: LIBRETRO_SYSTEM[p] for p in set(platforms) if p in LIBRETRO_SYSTEM}
+    system_of.update({p: c.most_common(1)[0][0] for p, c in votes.items()})
     data = {s: load_system(ref, s) for s in sorted(set(system_of.values()) | {k[0] for k in names if k})}
     cols = {k: [0] * n for k in ("genre", "year", "month", "dev", "pub", "players")}
     dims: dict[str, list[str]] = {"genre": list(GENRES), "dev": [], "pub": []}
@@ -253,10 +295,18 @@ def build(art: list[str], platforms: list[str], roms: list[str], ref: Path) -> d
             if other:
                 rec.update(other)
                 by[system]["serial"] += 1
-        if key and key[1] in by_name:                    # the name fills in what the serial's record leaves out
+        named: dict[str, str] = {}
+        if key and key[1] in by_name:                    # the cover's own name: the very dump the catalogue showed
+            named = by_name[key[1]]
+        elif links is not None:                          # else the names of the entry's links, the same No-Intro names
+            hits = [by_name[x] for x in sorted({sanitize(x) for x in links[i] if x}) if x in by_name]
+            named = agreed(hits)
+            if named and not rec:
+                by[system]["link"] += 1
+        if named:                                        # the name fills in what the serial's record leaves out
             if not rec:
                 by[system]["name"] += 1
-            for k, v in by_name[key[1]].items():
+            for k, v in named.items():
                 rec.setdefault(k, v)
         if not rec:
             continue
@@ -271,6 +321,7 @@ def build(art: list[str], platforms: list[str], roms: list[str], ref: Path) -> d
     covered = sum(1 for i in range(n) if any(cols[k][i] for k in cols))
     return {"v": 1, "n": n, "source": SOURCE, "catalogue_key": catalogue_key(art, platforms, roms), "dims": dims, "cols": cols,
             "stats": {"entries": n, "considered": sum(seen.values()), "covered": covered, "unmapped_genres": dict(unmapped),
+                      "by_link_name": sum(by[s]["link"] for s in seen),
                       "by_system": {s: [seen[s], by[s]["name"], by[s]["serial"]] for s in sorted(seen)}}}
 
 
@@ -330,37 +381,61 @@ def read_art(path: str) -> list[str]:
     return json.loads(gzip.decompress(Path(path).read_bytes()))
 
 
+def names_file(names: list[list[str]], art: list[str], platforms: list[str], roms: list[str]) -> dict:
+    """The links' names, one list per entry, bound to the catalogue they were read from like the overlay is. build_dataset.py writes it;
+    the names never reach the site (it carries no file names), only the facts they join to."""
+    return {"v": 1, "catalogue_key": catalogue_key(art, platforms, roms), "names": names}
+
+
+def read_names(path: str, art: list[str], platforms: list[str], roms: list[str]) -> list[list[str]]:
+    doc = json.loads(gzip.decompress(Path(path).read_bytes()))
+    if doc.get("v") != 1 or doc.get("catalogue_key") != catalogue_key(art, platforms, roms) or len(doc.get("names", ())) != len(art):
+        raise ValueError("the link names file is not bound to this catalogue and artwork order")
+    return doc["names"]
+
+
+def dataset_platforms(path: str) -> tuple[dict, list[str]]:
+    ds = json.loads(gzip.decompress(Path(path).read_bytes()))
+    return ds, [ds["dims"]["platforms"][p]["id"] for p in ds["entries"]["platform"]]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch")
     f.add_argument("--art", required=True)
+    f.add_argument("--dataset", help="the dataset from build_dataset.py, for the platforms it has entries on (without it, only the systems "
+                                     "the libretro box-art paths name are fetched)")
     f.add_argument("--out", required=True)
     b = sub.add_parser("build")
     b.add_argument("--dataset", required=True, help="the dataset from build_dataset.py: platforms and serials, in the catalogue's order")
     b.add_argument("--art", required=True)
+    b.add_argument("--names", help="the link names from build_dataset.py --names-out (without it, entries join only by box-art name and serial)")
     b.add_argument("--ref", required=True)
     b.add_argument("--out", required=True, help="the overlay as gzip'd JSON (the form the build and the tests read)")
     a = ap.parse_args()
     art = read_art(a.art)
     if a.cmd == "fetch":
-        systems = systems_of(art)
+        systems = systems_for(art, dataset_platforms(a.dataset)[1] if a.dataset else [])
         print(f"{len(systems)} systems x {len(FIELDS)} fields from libretro-database {LIBRETRO_COMMIT[:8]}")
-        # A different pin never silently reuses unversioned or older cached files.
+        # A different pin never silently reuses unversioned or older cached files. The pinned folder is made even when there is nothing
+        # to fetch, so a catalogue with no libretro system builds an overlay that simply knows nothing, instead of stopping the build.
+        (Path(a.out) / LIBRETRO_COMMIT).mkdir(parents=True, exist_ok=True)
         print(fetch(systems, Path(a.out) / LIBRETRO_COMMIT))
         return 0
-    ds = json.loads(gzip.decompress(Path(a.dataset).read_bytes()))
-    plat = [ds["dims"]["platforms"][p]["id"] for p in ds["entries"]["platform"]]
+    ds, plat = dataset_platforms(a.dataset)
     pinned = Path(a.ref) / LIBRETRO_COMMIT
     if not pinned.is_dir():
         ap.error("the pinned reference cache is missing; run the fetch command first")
-    if any(not (pinned / field / f"{system}.dat").is_file() for system in systems_of(art) for field in FIELDS):
+    if any(not (pinned / field / f"{system}.dat").is_file() for system in systems_for(art, plat) for field in FIELDS):
         ap.error("the pinned reference cache is incomplete; run the fetch command first")
-    meta = build(art, plat, ds["entries"]["rom"], pinned)
+    links = read_names(a.names, art, plat, ds["entries"]["rom"]) if a.names else None
+    meta = build(art, plat, ds["entries"]["rom"], pinned, links)
     validate_overlay(meta, ds, art)
     Path(a.out).write_bytes(gzip.compress(json.dumps(meta, separators=(",", ":"), ensure_ascii=False).encode("utf-8"), 9, mtime=0))
     s = meta["stats"]
-    print(f"{s['covered']:,} of {s['entries']:,} entries have reference data ({s['considered']:,} are on a platform libretro has files for); "
+    print(f"{s['covered']:,} of {s['entries']:,} entries have reference data ({s['considered']:,} are on a platform libretro has files for, "
+          f"{s['by_link_name']:,} joined by a link's name); "
           f"{len(meta['dims']['dev']):,} developers, {len(meta['dims']['pub']):,} publishers" + (f"; genre words not in the table: {s['unmapped_genres']}" if s["unmapped_genres"] else ""))
     return 0
 

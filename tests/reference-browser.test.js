@@ -38,9 +38,15 @@ const server = http.createServer((req, res) => {
       });
       await page.goto(base + '#browse', { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => App.D?.detailReady && ['ready', 'failed'].includes(App.referenceState), null, { timeout: 90000 });
-      if (scenario === 'valid') {
-        const index = await page.evaluate(() => App.D.reference.cols.year.findIndex((value, i) => value && App.D.reference.cols.dev[i]));
-        assert(index >= 0, 'the catalogue has no known date/developer to inspect');
+      const index = scenario === 'valid' ? await page.evaluate(() => App.D.reference.cols.year.findIndex((value, i) => value && App.D.reference.cols.dev[i])) : -1;
+      if (scenario === 'valid' && index < 0) {
+        // an overlay that knows nothing (a catalogue no libretro system joins) still loads, and a card says so instead of showing facts
+        assert.equal(await page.evaluate(() => App.referenceState), 'ready');
+        assert.equal(await page.evaluate(() => App.D.reference.stats.covered), 0, 'facts exist but no entry has both a date and a developer');
+        await page.evaluate(() => Drawer.open(0));
+        assert((await page.locator('#drawer .reference').innerText()).includes('No exact reference match.'));
+        assert.equal(await page.locator('#drawer .reference dl').count(), 0);
+      } else if (scenario === 'valid') {
         await page.evaluate(index => Drawer.open(index), index);
         await page.locator('#drawer').evaluate(async element => { await Promise.all(element.getAnimations().map(animation => animation.finished)); });
         const baseFacts = page.locator('#drawer .dr-body > dl.facts');

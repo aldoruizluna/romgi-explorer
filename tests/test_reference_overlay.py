@@ -88,6 +88,64 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(R.entry_names(paths), [None] * len(paths))
         self.assertEqual(R.systems_of(paths), [])
 
+    def test_without_a_libretro_path_an_entry_joins_by_its_links_names(self):
+        # the catalogue's shape since 2026-11-01: no libretro box-art path, the platform's system from the table, the name from a link
+        art, links = ["", ""], [["Sample (USA)", "Sample (USA) (Rev 1)"], ["Nothing Like It (USA)"]]
+        with patch.dict(R.LIBRETRO_SYSTEM, {"mock": "Mock Console"}):
+            meta = R.build(art, self.platforms, self.roms, self.root, links)
+            self.assertEqual(R.systems_for(art, self.platforms), ["Mock Console"])
+        self.assertEqual(meta["cols"]["year"], [1998, 0])
+        self.assertEqual(meta["cols"]["dev"], [1, 0])
+        self.assertEqual(meta["stats"]["by_link_name"], 1)
+        # without the table entry or the names, the same rows know nothing: no title is guessed
+        self.assertEqual(R.build(art, self.platforms, self.roms, self.root, links)["stats"]["covered"], 0)
+        with patch.dict(R.LIBRETRO_SYSTEM, {"mock": "Mock Console"}):
+            self.assertEqual(R.build(art, self.platforms, self.roms, self.root)["stats"]["covered"], 0)
+
+    def test_link_names_that_disagree_leave_the_fact_unknown(self):
+        (self.root / "releaseyear" / "Mock Console.dat").write_text('game (\n comment "Sample (USA)"\n releaseyear "1998"\n)\n'
+                                                                     'game (\n comment "Sample (Japan)"\n releaseyear "1997"\n)\n')
+        with patch.dict(R.LIBRETRO_SYSTEM, {"mock": "Mock Console"}):
+            meta = R.build(["", ""], self.platforms, self.roms, self.root, [["Sample (USA)", "Sample (Japan)"], []])
+        self.assertEqual(meta["cols"]["year"], [0, 0])          # 1998 or 1997: neither is kept
+        self.assertEqual(meta["cols"]["dev"], [1, 0])           # the developer only one record states is kept
+
+    def test_the_box_art_name_leads_over_the_link_names(self):
+        (self.root / "releaseyear" / "Mock Console.dat").write_text('game (\n comment "Sample (USA)"\n releaseyear "1998"\n)\n'
+                                                                     'game (\n comment "Sample (Japan)"\n releaseyear "1997"\n)\n')
+        meta = R.build(self.art, self.platforms, self.roms, self.root, [["Sample (Japan)"], []])
+        self.assertEqual(meta["cols"]["year"], [1998, 0])
+
+    def test_a_names_file_from_another_catalogue_is_rejected(self):
+        names = R.names_file([["Sample (USA)"], []], self.art, self.platforms, self.roms)
+        path = self.root / "names.gz"
+        path.write_bytes(gzip.compress(json.dumps(names).encode()))
+        self.assertEqual(R.read_names(str(path), self.art, self.platforms, self.roms), [["Sample (USA)"], []])
+        with self.assertRaisesRegex(ValueError, "order"):
+            R.read_names(str(path), list(reversed(self.art)), self.platforms, self.roms)
+
+    def test_a_catalogue_with_no_libretro_system_still_builds_an_overlay_that_knows_nothing(self):
+        # the failure of every scheduled build from 2026-11-01: zero systems fetched, no pinned folder, and the build stopped
+        art, platforms = ["ps3/cover/EN/X.jpg", ""], ["ps3", "ps3"]
+        dataset = {"entries": {"n": 2, "platform": [0, 0], "rom": self.roms}, "dims": {"platforms": [{"id": "ps3"}]}}
+        files = {name: self.root / f"{name}.gz" for name in ("art", "dataset", "names", "meta")}
+        files["art"].write_bytes(gzip.compress(json.dumps(art).encode()))
+        files["dataset"].write_bytes(gzip.compress(json.dumps(dataset).encode()))
+        files["names"].write_bytes(gzip.compress(json.dumps(R.names_file([["X (USA)"], []], art, platforms, self.roms)).encode()))
+        cache = self.root / "empty-cache"
+        fetch = ["reference.py", "fetch", "--art", str(files["art"]), "--dataset", str(files["dataset"]), "--out", str(cache)]
+        with patch.object(sys, "argv", fetch), patch.object(R, "get", side_effect=AssertionError("nothing should be fetched")):
+            self.assertEqual(R.main(), 0)
+        self.assertTrue((cache / R.LIBRETRO_COMMIT).is_dir())
+        build = ["reference.py", "build", "--dataset", str(files["dataset"]), "--art", str(files["art"]), "--names", str(files["names"]),
+                 "--ref", str(cache), "--out", str(files["meta"])]
+        with patch.object(sys, "argv", build):
+            self.assertEqual(R.main(), 0)
+        meta = json.loads(gzip.decompress(files["meta"].read_bytes()))
+        self.assertEqual(meta["stats"]["covered"], 0)
+        self.assertTrue(all(value == 0 for column in meta["cols"].values() for value in column))
+        self.assertEqual(R.validate_overlay(meta, dataset, art), meta["catalogue_key"])
+
     def test_bundle_binds_the_overlay_and_keeps_it_optional_offline(self):
         ds = copy.deepcopy(self.dataset)
         ds["meta"] = {"version": "fixture", "built_at": "2026-10-30T00:00:00Z"}
