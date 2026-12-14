@@ -29,6 +29,17 @@ const yieldToMain = () => (typeof scheduler !== 'undefined' && scheduler.yield ?
 /** Run a generator that yields between slices of work; returns what it returns. */
 async function runSliced(gen) { for (;;) { const r = gen.next(); if (r.done) return r.value; await yieldToMain(); } }
 
+/** Where a part of the page that only the local explorer has (web/js/*.local.js) plugs in. The hosted site is composed without those
+ *  files, so every list stays empty there. start: awaited before the engine is built; facets: D -> a facet or null; chips: entry -> markup
+ *  beside its title; browseBar: () -> markup in Browse's toolbar; withhold: slicer -> a sentence when the slice is chosen by something
+ *  that must not lead to where files are (the entry card then shows no file details, and Browse offers no Copy or CSV), else ''. */
+const Hooks = { start: [], facets: [], chips: [], browseBar: [], withhold: [] };
+/** Why file details and exports are held back for this slice, or '' (always '' on the hosted site, which has no such hook). */
+function withheld(S = App.S) {
+  for (const why of Hooks.withhold) { const w = why(S); if (w) return w; }
+  return '';
+}
+
 const store = {
   get(k, d) { try { const v = localStorage.getItem('romgi.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('romgi.' + k, JSON.stringify(v)); } catch { /* storage can be blocked */ } },

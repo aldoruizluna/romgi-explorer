@@ -2,11 +2,15 @@
 """
 serve.py - run the romgi catalogue explorer against a local romdb.db.
 
-  python3 serve.py --db path/to/romdb.db [--version-json path/to/version.json] [--port 8765] [--open] [--list my-list.json]
+  python3 serve.py --db path/to/romdb.db [--version-json path/to/version.json] [--port 8765] [--open] [--list my-list.json] [--inventory path/to/inventory.tsv]
 
 Binds to 127.0.0.1 only. The database is opened read-only; the SQL console runs one SELECT at a time
 under an authoriser, a row cap and a time limit. The first start builds the dataset (about half a minute)
 and caches it next to this file; later starts load the cache.
+
+--inventory names the inventory of a card (inventory.py writes one); without it, collection/inventory.tsv is read when it exists.
+The server matches it against the catalogue and tells the page which entries are owned. That is all it does with it: the inventory
+stays on this machine, in a folder git ignores, and is no part of the dataset or of anything bundle.py builds.
 """
 from __future__ import annotations
 
@@ -15,9 +19,11 @@ import csv
 import gzip
 import io
 import json
+import os
 import re
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -26,6 +32,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import build_dataset as bd
+import inventory
 import lists
 from compose import compose
 
@@ -33,6 +40,11 @@ HERE = Path(__file__).resolve().parent
 SAFE_PRAGMAS = {"table_info", "table_xinfo", "index_list", "index_info", "foreign_key_list", "page_count", "page_size",
                 "quick_check", "database_list", "table_list", "user_version", "schema_version", "encoding"}
 MAX_ROWS = 20000
+KEPT = HERE / "collection" / "inventory.tsv"          # where an inventory loaded from the page is kept between starts; git ignores the folder
+LIST_CAP = 20000                                      # file names sent to the page per list; a card holds fewer
+# The largest request body read at all. An inventory travels as JSON text, where a tab or a line break takes two bytes, so twice the
+# inventory's own limit (and a little for the wrapping) covers any inventory that could be accepted; a bigger body is refused unread.
+MAX_BODY = 2 * inventory.MAX_BYTES + 4096
 
 
 class State:
@@ -42,6 +54,9 @@ class State:
     dataset_gz: bytes = b""
     dims: dict = {}
     slugs: list = []
+    catalogue = None           # inventory.Catalogue, built the first time an inventory is matched
+    mine: dict = {"loaded": False}
+    lock = threading.Lock()
 
 
 def ro():
@@ -70,6 +85,69 @@ def load_dataset(db, version_json, log=print):
             if not old.name.startswith(cache.stem.removesuffix(".json")):
                 old.unlink()
     State.dims = json.loads(gzip.decompress(State.dataset_gz))["dims"]
+
+
+def load_inventory(records, label):
+    """Match an inventory and keep the answer for the page: positions of owned entries with their copies, and the per-platform report.
+    Positions are in the dataset's order. The file names in the report are the inventory's own; nothing here is read from a link."""
+    with State.lock:
+        if State.catalogue is None:
+            State.catalogue = inventory.Catalogue.from_db(State.db, State.slugs)
+        res = inventory.match(records, State.catalogue)
+        State.mine = {
+            "loaded": True, "name": label, "records": res["records"], "n": len(State.slugs), "own": [[i, c] for i, c in res["own"].items()],
+            "platforms": res["platforms"], "unknown": res["unknown"],
+            "ambiguous": [[p, name, ids] for p, name, ids in res["ambiguous"][:LIST_CAP]], "unmatched": [[p, name] for p, name in res["unmatched"][:LIST_CAP]],
+        }
+    return State.mine
+
+
+def start_inventory(path, log=print):
+    """At start: the inventory named on the command line, else the one kept from an earlier visit. A file that cannot be read is
+    reported and the explorer starts without it."""
+    p = Path(path) if path else KEPT
+    if not path and not p.exists():
+        return
+    try:
+        mine = load_inventory(inventory.read(p), p.name)
+    except inventory.InventoryError as e:
+        State.mine = {"loaded": False, "error": str(e)}
+        log(f"inventory not loaded: {e}")
+        return
+    log(f"inventory {p.name}: {mine['records']:,} records, {len(mine['own']):,} catalogue entries owned")
+
+
+def post_inventory(body):
+    """An inventory chosen in the page. It is checked and matched first, and only a good one replaces the kept copy."""
+    text = body.get("text") if isinstance(body, dict) else None
+    # measured with lone surrogates let through, so that parse() is the one to refuse them, naming the line
+    if not isinstance(text, str) or len(text.encode("utf-8", "surrogatepass")) > inventory.MAX_BYTES:
+        return {"error": "Send the inventory as text, at most %d MB." % (inventory.MAX_BYTES >> 20)}, 400
+    try:
+        records = inventory.parse(text)
+    except inventory.InventoryError as e:
+        return {"error": str(e)}, 400
+    data = text.encode("utf-8")
+    KEPT.parent.mkdir(exist_ok=True)
+    # a temporary file of its own beside the kept copy, then one rename: two loads at once never write into the same file, and the
+    # kept copy is always one whole inventory
+    fd, tmp = tempfile.mkstemp(prefix=".inventory-", suffix=".tmp", dir=KEPT.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, KEPT)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return load_inventory(records, KEPT.name), 200
+
+
+def forget_inventory():
+    """Stop showing a collection and remove the copy this server kept. A file named with --inventory is the user's and is left alone."""
+    with State.lock:
+        State.mine = {"loaded": False}
+        KEPT.unlink(missing_ok=True)
+    return State.mine
 
 
 def entry_detail(slug):
@@ -154,6 +232,20 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0].lower()
         return host in ("127.0.0.1", "localhost") or host.endswith(".localhost")
 
+    def _origin_ok(self):
+        # A browser names the page that sends a POST. Only this server's own page may: another site (or a sandboxed "null" origin) is
+        # refused even if it managed to send the header below. No Origin at all is a tool such as curl, which the header check covers.
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        u = urlparse(origin)
+        return u.scheme == "http" and u.netloc.lower() == (self.headers.get("Host") or "").lower()
+
+    def _refuse(self, code, text):
+        # the body was not read, so this connection cannot carry another request
+        self.close_connection = True
+        self._send(code, text, "text/plain", {"Connection": "close"})
+
     def _send(self, code, body, ctype, extra=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
@@ -184,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(d) if d else self._json({"error": "unknown slug"}, 404)
         if u.path == "/api/slugs":
             return self._json(State.slugs)
+        if u.path == "/api/mine":
+            return self._json(State.mine)
         if u.path == "/api/list":
             if not State.list_path:
                 return self._json({"error": "no list: start the server with --list path/to/list.json"}, 404)
@@ -198,13 +292,26 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, "Not found", "text/plain")
 
     def do_POST(self):
-        if not self._host_ok() or self.headers.get("X-Romgi") != "1":
-            return self._send(403, "Forbidden", "text/plain")
-        n = int(self.headers.get("Content-Length") or 0)
+        if not self._host_ok() or self.headers.get("X-Romgi") != "1" or not self._origin_ok():
+            return self._refuse(403, "Forbidden")
+        # the size is settled before a byte of the body is read: a missing or false length, or one past MAX_BODY, is refused unread
+        length = self.headers.get("Content-Length")
+        if length is None or not re.fullmatch(r"[0-9]+", length.strip()):
+            return self._refuse(411, "Send a Content-Length")
+        n = int(length)
+        if n > MAX_BODY:
+            return self._refuse(413, "The body is larger than %d MB" % (MAX_BODY >> 20))
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             return self._json({"error": "bad json"}, 400)
+        if not isinstance(body, dict):
+            return self._json({"error": "bad json"}, 400)
+        if self.path == "/api/mine":
+            out, code = post_inventory(body)
+            return self._json(out, code)
+        if self.path == "/api/mine/forget":
+            return self._json(forget_inventory())
         sql = (body.get("sql") or "").strip().rstrip(";")
         if not sql:
             return self._json({"error": "Type a query first."})
@@ -244,12 +351,14 @@ def main():
     ap.add_argument("--version-json")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--open", action="store_true", help="open your default browser")
+    ap.add_argument("--inventory", help="the inventory of a card to show as your collection (default: collection/inventory.tsv when it exists)")
     ap.add_argument("--list", help="a list of titles (JSON, see lists.py) to show as the List view; it stays on this machine")
     a = ap.parse_args()
     if not Path(a.db).exists():
         sys.exit(f"database not found: {a.db}")
     State.db = str(Path(a.db).resolve())
     load_dataset(State.db, a.version_json)
+    start_inventory(a.inventory)
     if a.list:
         State.list_path = str(Path(a.list).resolve())
         try:
