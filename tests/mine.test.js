@@ -305,6 +305,11 @@ print(json.dumps(serve.load_inventory(inventory.read(inv), "inventory.tsv")))`, 
   const acts = new Set([...all.matchAll(/data-act="([a-z0-9-]+)"/g)].map(m => m[1]));
   assert.deepStrictEqual([...acts].sort(), ['copy', 'minecov', 'minef', 'mineforget', 'minepick', 'minescale', 'twin'], 'the new parts of the page offer an action this test does not know');
   assert.ok(all.includes(`data-act="minecov" data-f="plat"`) && all.includes(`data-v2="${TITLE}"`) && all.includes(`data-v2="${ABSENT}"`), 'the coverage bars should filter to Title owned and to Absent');
+  // the coverage counts titles, so its parts are named as the filter they set (Title owned or Absent), never plain Owned (the entry itself),
+  // and the view says what a click does: it filters and stays here, it does not open Browse
+  const segs = [...all.matchAll(/data-act="minecov"[^>]*data-v2="(\d)"[^>]*aria-label="[^"]*, ([^",]+) \([\d,]+\)"/g)];
+  assert.ok(segs.length && segs.every(([, v2, label]) => label === (+v2 === TITLE ? 'Title owned' : 'Absent')), `a coverage segment is not named as the filter its click sets: ${[...new Set(segs.map(m => m[2]))]}`);
+  assert.ok(!/opens? Browse/.test(all) && drawn[0].includes('filters to that console and to exactly those titles'), 'the coverage text should say a click filters, not that it opens Browse');
   const copied = [...all.matchAll(/data-act="copy" data-text="([^"]*)"/g)].map(m => m[1]);
   assert.ok(copied.length && copied.every(t => t.startsWith('SELECT e.platform, COUNT(*) AS entries')), 'the only thing the view copies is its own query');
   ok(`${drawn.length.toLocaleString()} pieces of markup (the view in ${D.dims.platforms.length * 3} states, every Browse row, the quick filter, the empty and the refused states): no locator out of ${locators.size.toLocaleString()}, no address, no link, nothing to open or export`);
@@ -331,10 +336,11 @@ async function main() {
       cov.forEach((r, v) => {
         if (!r.titles) return;
         for (const [v2, want] of [[TITLE, r.owned], [ABSENT, r.titles - r.owned]]) {
-          T.state = { grain: 'entries', q: '', f: make() }; T.changed();
+          T.state = { grain: 'entries', q: '', f: make() }; T.changed(); App.ui.view = 'mine';
           App.handlers.minecov({ dataset: { f: 'plat', v: String(v), f2: 'own', v2: String(v2) } });
+          assert.strictEqual(App.ui.view, 'mine', 'a coverage segment changed the view; the text says it filters and stays');
           const rows = api.groupEditions(T.sorted('entries', 'title', 1));
-          assert.strictEqual(rows.length, want, `${D.dims.platforms[v].id}, ${v2 === TITLE ? 'Owned' : 'Absent'} segment, slice ${JSON.stringify(make(), (k, x) => (x instanceof Set ? [...x] : x))}: the bar counts ${want} titles, its click shows ${rows.length} rows`);
+          assert.strictEqual(rows.length, want, `${D.dims.platforms[v].id}, ${v2 === TITLE ? 'Title owned' : 'Absent'} segment, slice ${JSON.stringify(make(), (k, x) => (x instanceof Set ? [...x] : x))}: the bar counts ${want} titles, its click shows ${rows.length} rows`);
           bars++;
         }
       });
@@ -387,6 +393,9 @@ async function main() {
         await api.Url.openPendingCard(); await tick();
         assert.strictEqual(App.sel, i, `${hash} should open the card`);
         clean(drawer.innerHTML, `${what}: the card from ${hash}`); cards++;
+        // links are on here, yet the card offers no Copy link; Copy slug copies only the identifier it prints
+        assert.ok(!drawer.innerHTML.includes('data-act="copylink"'), `${what}: the card offers Copy link`);
+        assert.ok(drawer.innerHTML.includes(`data-act="copy" data-text="${D.slugOf(i)}"`), `${what}: the card should still offer Copy slug`);
         api.Url.enabled = false;
         assert.deepStrictEqual(asked, [], `${what}: the page asked the server for ${asked.join(', ')}`);
         // Copy and CSV: not drawn, refused if called, and exportRows gives nothing on either grain
@@ -409,8 +418,9 @@ async function main() {
       T.state = { grain, q: '', f: {} }; T.changed();
       assert.strictEqual(api.withheld(), '', 'with no collection filter nothing should be held back');
       const i = Array.from(T.visIdx('entries')).find(hasPackIdx);
-      asked.length = 0; App.sel = i; api.Drawer.cache.clear(); api.Drawer.render(); await tick();
+      asked.length = 0; App.sel = i; api.Drawer.cache.clear(); api.Url.enabled = true; api.Drawer.render(); api.Url.enabled = false; await tick();
       const html = drawer.innerHTML;
+      assert.ok(html.includes('data-act="copylink"'), 'without the filter the card should offer Copy link');
       assert.ok(/file #\d/.test(html) && packWords.some(w => html.includes(w)) && html.includes('This entry in SQL') && html.includes('class="raw"'), 'without the filter the card should show packs, file numbers and its SQL');
       assert.ok(!html.includes(NOTICE), 'without the filter the local card should not say file details are hidden');
       assert.deepStrictEqual(asked, [`GET /api/entry?slug=${encodeURIComponent(D.slugOf(i))}`], 'without the filter the card should ask for its rows');

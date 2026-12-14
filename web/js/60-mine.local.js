@@ -123,18 +123,19 @@ App.views.mine = {
     // coverage: consoles you own something on, most titles owned first
     const order = dims.platforms.map((p, v) => ({ v, p, ...cov[v] })).filter(r => r.titles > 0).sort((a, b) => b.owned - a.owned || b.titles - a.titles || a.v - b.v);
     const mineRows = order.filter(r => r.owned > 0);
-    // a segment counts titles, so its click filters to titles: Title owned (an edition of it is owned) or Absent (none is)
-    const series = [{ label: __('Owned'), color: 'var(--ord-3)', facet: 'own', v: OWN_TITLE }, { label: __('Absent'), color: 'var(--ink-4)', facet: 'own', v: OWN_ABSENT }];
+    // a segment counts titles, so it is named and its click filters as titles: Title owned (an edition of it is owned) or Absent (none is);
+    // plain Owned is the entry itself (the filter's first value, Browse's switch), a narrower set than this bar counts
+    const series = [{ label: __('Title owned'), color: 'var(--ord-3)', facet: 'own', v: OWN_TITLE }, { label: __('Absent'), color: 'var(--ink-4)', facet: 'own', v: OWN_ABSENT }];
     const bars = mineRows.map(r => ({ v: r.v, label: r.p.code, name: r.p.name, parts: [r.owned, r.titles - r.owned] }));
     const covCard = chartCard({
       id: 'mine-cov', cls: 's12', title: __('Coverage by console'),
-      sub: __('Titles you own of the titles in this slice, for each console you own something on. A title is a game with its regions, revisions and discs: Owned when you have any of them, Absent when you have none. A bar opens Browse on exactly those titles (the Title owned or the Absent filter), one row per title with Group editions on.'),
+      sub: __('Titles you own of the titles in this slice, for each console you own something on. A title is a game with its regions, revisions and discs: Title owned when you have any of them, Absent when you have none. Clicking a part of a bar filters to that console and to exactly those titles (the Title owned or the Absent filter) and stays on this view; Browse then shows them, one row per title with Group editions on.'),
       acts: `<div class="seg" role="group" aria-label="${esc(__('Scale'))}"><button data-act="minescale" data-m="pct" aria-pressed="${ui.scale !== 'abs'}">${__('Share')}</button><button data-act="minescale" data-m="abs" aria-pressed="${ui.scale === 'abs'}">${__('Count')}</button></div>`,
       // minecov, not the shared facet2: it also clears an exclusion on the collection filter, so the rows are exactly the ones counted
       body: legendHTML(series) + (bars.length ? stackedHTML(bars, series, { facet: 'plat', mode: ui.scale === 'abs' ? 'abs' : 'pct',
         tipFor: (r, s, p, t) => tipBox(r.name, [[series[s].label, fmtN(p)], [__('Share of its titles'), pct(p, t)]], __('Click to filter to both.')) }).replace(/data-act="facet2"/g, 'data-act="minecov"')
         : `<div class="vt-empty">${__('Nothing you own is in this slice.')}</div>`),
-      twin: twinHTML([{ label: __('Platform') }, { label: __('Titles'), right: true }, { label: __('Owned'), right: true }, { label: __('Absent'), right: true }, { label: __('Coverage'), right: true },
+      twin: twinHTML([{ label: __('Platform') }, { label: __('Titles'), right: true }, { label: __('Titles owned'), right: true }, { label: __('Absent'), right: true }, { label: __('Coverage'), right: true },
         { label: __('Entries'), right: true }, { label: __('Entries owned'), right: true }, { label: __('Copies'), right: true }],
       order.map(r => [r.p.name, fmtN(r.titles), fmtN(r.owned), fmtN(r.titles - r.owned), pct(r.owned, r.titles), fmtN(r.entries), fmtN(r.ownedEntries), fmtN(r.copies)])),
     });
