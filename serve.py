@@ -19,9 +19,11 @@ import csv
 import gzip
 import io
 import json
+import os
 import re
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -39,6 +41,9 @@ SAFE_PRAGMAS = {"table_info", "table_xinfo", "index_list", "index_info", "foreig
 MAX_ROWS = 20000
 KEPT = HERE / "collection" / "inventory.tsv"          # where an inventory loaded from the page is kept between starts; git ignores the folder
 LIST_CAP = 20000                                      # file names sent to the page per list; a card holds fewer
+# The largest request body read at all. An inventory travels as JSON text, where a tab or a line break takes two bytes, so twice the
+# inventory's own limit (and a little for the wrapping) covers any inventory that could be accepted; a bigger body is refused unread.
+MAX_BODY = 2 * inventory.MAX_BYTES + 4096
 
 
 class State:
@@ -111,17 +116,26 @@ def start_inventory(path, log=print):
 
 def post_inventory(body):
     """An inventory chosen in the page. It is checked and matched first, and only a good one replaces the kept copy."""
-    text = body.get("text")
-    if not isinstance(text, str) or len(text.encode("utf-8")) > inventory.MAX_BYTES:
+    text = body.get("text") if isinstance(body, dict) else None
+    # measured with lone surrogates let through, so that parse() is the one to refuse them, naming the line
+    if not isinstance(text, str) or len(text.encode("utf-8", "surrogatepass")) > inventory.MAX_BYTES:
         return {"error": "Send the inventory as text, at most %d MB." % (inventory.MAX_BYTES >> 20)}, 400
     try:
         records = inventory.parse(text)
     except inventory.InventoryError as e:
         return {"error": str(e)}, 400
+    data = text.encode("utf-8")
     KEPT.parent.mkdir(exist_ok=True)
-    tmp = KEPT.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(KEPT)
+    # a temporary file of its own beside the kept copy, then one rename: two loads at once never write into the same file, and the
+    # kept copy is always one whole inventory
+    fd, tmp = tempfile.mkstemp(prefix=".inventory-", suffix=".tmp", dir=KEPT.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, KEPT)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     return load_inventory(records, KEPT.name), 200
 
 
@@ -215,6 +229,20 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0].lower()
         return host in ("127.0.0.1", "localhost") or host.endswith(".localhost")
 
+    def _origin_ok(self):
+        # A browser names the page that sends a POST. Only this server's own page may: another site (or a sandboxed "null" origin) is
+        # refused even if it managed to send the header below. No Origin at all is a tool such as curl, which the header check covers.
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        u = urlparse(origin)
+        return u.scheme == "http" and u.netloc.lower() == (self.headers.get("Host") or "").lower()
+
+    def _refuse(self, code, text):
+        # the body was not read, so this connection cannot carry another request
+        self.close_connection = True
+        self._send(code, text, "text/plain", {"Connection": "close"})
+
     def _send(self, code, body, ctype, extra=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
@@ -254,12 +282,20 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, "Not found", "text/plain")
 
     def do_POST(self):
-        if not self._host_ok() or self.headers.get("X-Romgi") != "1":
-            return self._send(403, "Forbidden", "text/plain")
-        n = int(self.headers.get("Content-Length") or 0)
+        if not self._host_ok() or self.headers.get("X-Romgi") != "1" or not self._origin_ok():
+            return self._refuse(403, "Forbidden")
+        # the size is settled before a byte of the body is read: a missing or false length, or one past MAX_BODY, is refused unread
+        length = self.headers.get("Content-Length")
+        if length is None or not re.fullmatch(r"[0-9]+", length.strip()):
+            return self._refuse(411, "Send a Content-Length")
+        n = int(length)
+        if n > MAX_BODY:
+            return self._refuse(413, "The body is larger than %d MB" % (MAX_BODY >> 20))
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
+            return self._json({"error": "bad json"}, 400)
+        if not isinstance(body, dict):
             return self._json({"error": "bad json"}, 400)
         if self.path == "/api/mine":
             out, code = post_inventory(body)

@@ -10,11 +10,19 @@ Builds the site (bundle.py --pages) from an invented catalogue (tests/make_synth
     the compressed ones unpacked;
   - the single-file builds are the same in that respect, and the local page does have the feature (so the check can fail);
   - none of the scripts that build what is published reads an inventory or the collection folder;
-  - with --base: the same catalogue built by that checkout's code gives byte-identical data files (catalogue, detail, box art) and
-    the same set of file names. In CI the base is main, so a pull request cannot change what the site publishes by accident.
+  - with --base: the same catalogue built by that checkout's code gives byte-identical data files (catalogue, detail, box art), the
+    same reference overlay (built here offline from invented libretro records, so it holds facts and the comparison means something),
+    the same Spanish dictionary file, the same link-free SQL copy (livedb.py's output) and the same set of file names. In CI the base
+    is main, so a pull request cannot change what the site publishes by accident.
+    Not compared byte for byte: index.html and the service worker (sw.js), which change whenever the page's code does (the shared scripts
+    carry the hook lists the local files plug into), so an installed copy of the site offers one "Reload"; version.json (it names those
+    files); the sql.js engine and the SQL worker, which this offline test does not fetch or bundle; the icons, fonts and manifest, whose
+    names are compared only.
 """
 import argparse
 import gzip
+import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -24,22 +32,47 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 import make_synthetic          # noqa: E402
+import reference               # noqa: E402
 from compose import compose    # noqa: E402
 
 MARKERS = ["My collection", "Mi colección", "my_collection", "/api/mine", "inventory", "Inventario", "attachOwned", "mineCoverage", "own-chip", "mine-kpis",
-           "Owned", "En la colección", "Absent titles", "Títulos ausentes", "f.own", "OWN_TOKENS"]
-DATA = ("catalogue.*.bin", "detail.*.bin", "art.*.bin")
+           "Owned", "En la colección", "Absent titles", "Títulos ausentes", "f.own", "OWN_TOKENS", "minecov", "Title owned", "File details, Copy and CSV"]
+DATA = ("catalogue.*.bin", "detail.*.bin", "art.*.bin", "meta.*.bin", "lang-es.*.js")
+FACTS = {"genre": "Action", "developer": "Example Studio", "publisher": "Example Publisher", "releaseyear": "1998", "releasemonth": "3", "maxusers": "2"}
 
 
 def run(cwd, *args):
     subprocess.run([sys.executable, *args], cwd=cwd, check=True, stdout=subprocess.DEVNULL)
 
 
-def build_site(code: Path, syn: Path, out: Path) -> Path:
+def invented_reference(syn: Path, ref: Path) -> Path:
+    """libretro-style metadata for the invented catalogue, written here so the overlay can be built offline: every system the catalogue's
+    platforms stand for, every field, and one record for every tenth link name (so some entries get facts and the rest stay unknown)."""
+    con = sqlite3.connect(syn / "romdb.db")
+    names: dict[str, list[str]] = {}
+    for plat, name in con.execute("SELECT e.platform, l.name FROM links l JOIN entries e ON e.slug = l.entry ORDER BY l.rowid"):
+        names.setdefault(plat, []).append(name)
+    con.close()
+    pinned = ref / reference.LIBRETRO_COMMIT
+    for plat, *_ in make_synthetic.PLATFORMS:
+        system = reference.LIBRETRO_SYSTEM.get(plat)
+        if not system:
+            continue
+        games = sorted(set(names.get(plat, [])[::10]))
+        for field in reference.FIELDS:
+            (pinned / field).mkdir(parents=True, exist_ok=True)
+            (pinned / field / f"{system}.dat").write_text("".join(f'game (\n comment "{n}"\n {reference.FIELD_OF[field]} "{FACTS[field]}"\n)\n' for n in games), encoding="utf-8")
+    return ref
+
+
+def build_site(code: Path, syn: Path, out: Path, ref: Path) -> Path:
     out.mkdir(parents=True)
-    run(code, "build_dataset.py", "--db", str(syn / "romdb.db"), "--version-json", str(syn / "version.json"), "--out", str(out / "dataset.json.gz"), "--art-out", str(out / "art.json.gz"))
-    run(code, "bundle.py", "--dataset", str(out / "dataset.json.gz"), "--art", str(out / "art.json.gz"), "--pages", "--out-dir", str(out / "site"))
-    run(code, "bundle.py", "--dataset", str(out / "dataset.json.gz"), "--out-dir", str(out / "single"))
+    ds, art, names, meta = (str(out / n) for n in ("dataset.json.gz", "art.json.gz", "names.json.gz", "meta.json.gz"))
+    run(code, "build_dataset.py", "--db", str(syn / "romdb.db"), "--version-json", str(syn / "version.json"), "--out", ds, "--art-out", art, "--names-out", names)
+    run(code, "reference.py", "build", "--dataset", ds, "--art", art, "--names", names, "--ref", str(ref), "--out", meta)
+    run(code, "bundle.py", "--dataset", ds, "--art", art, "--reference", meta, "--pages", "--out-dir", str(out / "site"))
+    run(code, "bundle.py", "--dataset", ds, "--out-dir", str(out / "single"))
+    run(code, "livedb.py", str(syn / "romdb.db"), str(out / "livedb.sqlite.gz"), "--gzip")
     return out / "site"
 
 
@@ -57,7 +90,10 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
         make_synthetic.build(tmp / "syn")
-        site = build_site(ROOT, tmp / "syn", tmp / "new")
+        ref = invented_reference(tmp / "syn", tmp / "ref")
+        site = build_site(ROOT, tmp / "syn", tmp / "new", ref)
+        covered = json.loads(gzip.decompress((tmp / "new" / "meta.json.gz").read_bytes()))["stats"]["covered"]
+        assert covered > 0, "the invented reference records joined no entry, so comparing the overlay would prove little"
         files = sorted(p for p in site.rglob("*") if p.is_file())
         checked = 0
         for p in [*files, *sorted((tmp / "new" / "single").glob("*.html"))]:
@@ -79,16 +115,20 @@ def main() -> int:
         if not a.base:
             print("note no --base given: the byte-for-byte comparison with main was not run")
             return 0
-        base = build_site(Path(a.base).resolve(), tmp / "syn", tmp / "base")
+        base = build_site(Path(a.base).resolve(), tmp / "syn", tmp / "base", ref)
         same = 0
         for pattern in DATA:
             new, old = sorted(site.glob(pattern)), sorted(base.glob(pattern))
             assert len(new) == 1 and len(old) == 1, f"{pattern}: expected one file in each site"
             assert new[0].name == old[0].name and new[0].read_bytes() == old[0].read_bytes(), f"{pattern}: this branch publishes different data than the base for the same catalogue"
             same += 1
+        assert (tmp / "new" / "livedb.sqlite.gz").read_bytes() == (tmp / "base" / "livedb.sqlite.gz").read_bytes(), "the SQL copy differs from the base's"
         names = lambda s: sorted(str(p.relative_to(s)) for p in s.rglob("*") if p.is_file())
         assert names(site) == names(base), f"the site's files differ: {sorted(set(names(site)) ^ set(names(base)))}"
-        print(f"ok   the {same} data files are byte-identical to the base's for the same catalogue, and the site has the same {len(names(site))} file names")
+        print(f"ok   {same} published files (catalogue, detail, box art, the reference overlay with {covered} entries' facts, the Spanish dictionary) "
+              f"and the SQL copy are byte-identical to the base's for the same catalogue, and the site has the same {len(names(site))} file names")
+        print("note not compared byte for byte: index.html, sw.js and version.json (they change with the page's code), sql.js and its worker "
+              "(not fetched offline), and the icons, fonts and manifest (names only)")
     return 0
 
 

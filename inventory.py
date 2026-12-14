@@ -18,10 +18,14 @@ serial     optional, the game's serial (SLUS-00594, ...), compared where the cat
 Blank lines and lines that start with # are skipped. Anything else that does not fit is refused with the line it is on: a file that
 is half-read would look like a card with games missing.
 
-Matching is exact and stays on one platform. A record with a serial the catalogue has on that platform is that entry. Otherwise the
-file's name (with and without its extension, as written and with the characters a file system dislikes turned to underscores, the
-same folding reference.py uses) must equal an entry's title or the name of one of its links. Nothing is guessed: a record that fits
-two entries is reported as ambiguous and counts for neither, and one that fits none is unmatched.
+Matching is exact and stays on one platform. A record with a serial the catalogue has on that platform is that entry; when two entries
+share the serial, the file's name (compared as below) settles which one, and if it does not, the record is ambiguous. Without a
+serial, the file's name (as written and without a known ROM, disc or archive extension, as written and with the characters a file
+system dislikes turned to underscores, the same folding reference.py uses) must equal an entry's title or the name of one of its links.
+Both sides are put in Unicode normal form C first, because a file system may store "é" as "e" plus a combining accent: those two
+spellings are the same text, not a near match. Serials are compared without case and punctuation (SLUS-00594 = slus 00594), as
+reference.py compares them. Nothing else is folded: not case, not tags, not other platforms. A record that fits two entries is
+reported as ambiguous and counts for neither, and one that fits none is unmatched.
 
 The inventory describes one person's card. It is read from wherever it is kept and never becomes part of the catalogue's files; the
 folder collection/ in this repository is ignored by git for that purpose. This module reads the catalogue's link names to compare
@@ -35,6 +39,7 @@ import os
 import re
 import sqlite3
 import sys
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -60,6 +65,14 @@ FOLDERS = {
 NOT_GAMES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".txt", ".xml", ".json", ".db", ".cfg", ".ini", ".dat", ".log", ".srm", ".sav",
              ".state", ".rtc", ".m3u", ".pdf", ".nfo", ".md", ".sh", ".py", ".ips", ".bps", ".ups", ".cht", ".mp3", ".mp4", ".ttf"}
 SKIP_DIRS = {"imgs", "images", "media", "saves", "save", "states", "manuals", "bios", "cheats", "textures", "shaders"}
+# The extensions a game file on a card ends in: ROM images, disc images and archives, lower case. Matching drops one of these and
+# nothing else, so "Game v1.1" stays "Game v1.1" (a ".1" is part of the name, not a file type).
+GAME_EXTENSIONS = {
+    "zip", "7z", "rar", "gz", "chd", "cue", "bin", "iso", "img", "ccd", "mds", "mdf", "cso", "pbp", "m3u", "gdi", "cdi", "rvz", "gcm",
+    "gcz", "wbfs", "wad", "nsp", "xci", "3ds", "cia", "nds", "gba", "gb", "gbc", "sgb", "nes", "fds", "unf", "sfc", "smc", "fig", "swc",
+    "n64", "z64", "v64", "ndd", "md", "smd", "gen", "sms", "gg", "sg", "32x", "pce", "sgx", "a26", "a52", "a78", "lnx", "lynx", "jag",
+    "j64", "vb", "vboy", "col", "int", "ngp", "ngc", "ws", "wsc", "min", "pkg", "elf", "dol", "rom",
+}
 
 
 class InventoryError(ValueError):
@@ -76,32 +89,51 @@ def parse(text: str) -> list[Record]:
         raise InventoryError("this is not a text file (it holds a zero byte)")
     cols = None
     out: list[Record] = []
-    for n, line in enumerate(text.lstrip("\ufeff").splitlines(), 1):
+    # Lines end at "\n" (or "\r\n") and nowhere else: str.splitlines() would also cut at U+0085, U+2028 and the like, which turn up in
+    # garbled file names, and the half-lines would make a good file look malformed.
+    for n, line in enumerate(text.lstrip("\ufeff").split("\n"), 1):
+        line = line[:-1] if line.endswith("\r") else line
         if not line.strip() or line.startswith("#"):
             continue
-        cells = line.split("\t")
-        if cols is None:
-            cols = [c.strip().lower() for c in cells]
-            if cols[:3] != list(REQUIRED) or len(set(cols)) != len(cols) or any(c not in HEADER for c in cols):
-                raise InventoryError(f"line {n}: the first line must be the header platform, file, size (then crc32 and serial if you have them), "
-                                     f"separated by tabs; found {', '.join(cols)[:120] or 'nothing'}")
-            continue
-        if len(cells) < 3 or len(cells) > len(cols):
-            raise InventoryError(f"line {n}: {len(cells)} tab-separated values, the header names {len(cols)}")
-        row = dict(zip(cols, (c.strip() for c in cells)))
-        if not row["platform"] or not row["file"]:
-            raise InventoryError(f"line {n}: the platform and the file name cannot be empty")
-        if not row["size"].isdigit():
-            raise InventoryError(f"line {n}: the size must be a whole number of bytes, found {row['size'][:40]!r}")
-        crc = row.get("crc32", "").lower()
-        if crc and not re.fullmatch(r"[0-9a-f]{8}", crc):
-            raise InventoryError(f"line {n}: a CRC32 is eight hex digits, found {crc[:40]!r}")
-        out.append(Record(row["platform"], row["file"], int(row["size"]), crc, row.get("serial", "")))
+        try:
+            line.encode("utf-8")
+        except UnicodeEncodeError as e:              # a lone surrogate, which only a JSON body can carry: it is no character at all
+            raise InventoryError(f"line {n}: not valid Unicode text ({e.reason} at character {e.start + 1})") from None
+        try:
+            cols = _line(n, line, cols, out)
+        except InventoryError:
+            raise
+        except (ValueError, UnicodeError) as e:      # anything this reader did not foresee is still this file's fault, with its line
+            raise InventoryError(f"line {n}: {e}") from None
         if len(out) > MAX_RECORDS:
             raise InventoryError(f"more than {MAX_RECORDS:,} records")
     if cols is None:
         raise InventoryError("the file is empty: it needs at least the header line")
     return out
+
+
+def _line(n: int, line: str, cols: list[str] | None, out: list[Record]) -> list[str]:
+    """Read one line that is not blank or a comment: the header when there is none yet, else a record appended to out."""
+    cells = line.split("\t")
+    if cols is None:
+        cols = [c.strip().lower() for c in cells]
+        if cols[:3] != list(REQUIRED) or len(set(cols)) != len(cols) or any(c not in HEADER for c in cols):
+            raise InventoryError(f"line {n}: the first line must be the header platform, file, size (then crc32 and serial if you have them), "
+                                 f"separated by tabs; found {', '.join(cols)[:120] or 'nothing'}")
+        return cols
+    if len(cells) < 3 or len(cells) > len(cols):
+        raise InventoryError(f"line {n}: {len(cells)} tab-separated values, the header names {len(cols)}")
+    row = dict(zip(cols, (c.strip() for c in cells)))
+    if not row["platform"] or not row["file"]:
+        raise InventoryError(f"line {n}: the platform and the file name cannot be empty")
+    # ASCII digits only: str.isdigit() also says yes to "²" or "٣", which int() then refuses
+    if not re.fullmatch(r"[0-9]+", row["size"]):
+        raise InventoryError(f"line {n}: the size must be a whole number of bytes, found {row['size'][:40]!r}")
+    crc = row.get("crc32", "").lower()
+    if crc and not re.fullmatch(r"[0-9a-f]{8}", crc):
+        raise InventoryError(f"line {n}: a CRC32 is eight hex digits, found {crc[:40]!r}")
+    out.append(Record(row["platform"], row["file"], int(row["size"]), crc, row.get("serial", "")))
+    return cols
 
 
 def read(path: str | os.PathLike) -> list[Record]:
@@ -116,9 +148,19 @@ def read(path: str | os.PathLike) -> list[Record]:
         raise InventoryError(f"{p.name} is not UTF-8 text") from None
 
 
+def unwritable(name: str) -> bool:
+    """A name a line of the inventory cannot hold as it is: a tab would start another column, a line break another line."""
+    return any(c in name for c in "\t\r\n")
+
+
 def dump(records: list[Record]) -> str:
-    clean = lambda s: re.sub(r"[\t\r\n]", " ", s)
-    return "\t".join(HEADER) + "\n" + "".join(f"{clean(r.platform)}\t{clean(r.file)}\t{r.size}\t{r.crc32}\t{clean(r.serial)}\n" for r in records)
+    """The inventory file for these records. A field with a tab or a line break is refused, not rewritten: a changed name would no
+    longer be the file's name, and would match (or fail to match) as some other file."""
+    for r in records:
+        for field in (r.platform, r.file, r.serial):
+            if unwritable(field):
+                raise InventoryError(f"{field[:80]!r} holds a tab or a line break, which an inventory line cannot hold; rename that file")
+    return "\t".join(HEADER) + "\n" + "".join(f"{r.platform}\t{r.file}\t{r.size}\t{r.crc32}\t{r.serial}\n" for r in records)
 
 
 # ------------------------------------------------------------------------------------------------------------------------ scanning
@@ -151,6 +193,7 @@ def scan(root: str | os.PathLike) -> list[Record]:
             base = base / name
             break
     out: list[Record] = []
+    bad: list[str] = []
     for console in sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith(".")):
         tracks: set[Path] = set()
         files: list[Path] = []
@@ -171,8 +214,25 @@ def scan(root: str | os.PathLike) -> list[Record]:
                 size, crc = zip_member(p) or (size, "")
             elif p.suffix.lower() == ".cue":
                 size += sum(t.stat().st_size for t in cue_tracks(p))
-            out.append(Record(console.name, p.relative_to(console).as_posix(), size, crc, ""))
+            rel = p.relative_to(console).as_posix()
+            if unwritable(console.name) or unwritable(rel):
+                bad.append(f"{console.name}/{rel}")
+                continue
+            out.append(Record(console.name, rel, size, crc, ""))
+    if bad:
+        raise InventoryError(f"{len(bad)} file name(s) hold a tab or a line break, which an inventory line cannot hold; rename them and scan again: "
+                             + "; ".join(repr(b[:120]) for b in bad[:5]) + (" ..." if len(bad) > 5 else ""))
     return out
+
+
+def out_of_place(out: str | os.PathLike, repo: Path = Path(__file__).resolve().parent) -> str:
+    """Why an inventory must not be written at `out`, or "". Inside this repository only collection/ is ignored by git: a card's
+    inventory written anywhere else in it could be committed and published with the code."""
+    p = Path(out).expanduser().resolve()
+    if p.is_relative_to(repo) and not p.is_relative_to(repo / "collection"):
+        return (f"{out} is inside the repository, where git would offer to commit it; write it to collection/ (which git ignores) "
+                "or outside the repository")
+    return ""
 
 
 # ------------------------------------------------------------------------------------------------------------------------ matching
@@ -192,10 +252,9 @@ class Catalogue:
             s = norm_serial(serial or "")
             if s:
                 self.by_serial[plat][s].add(i)
-            for name in {title, *names[i]}:
-                if name:
-                    self.by_name[plat][name].add(i)
-                    self.by_name[plat][sanitize(name)].add(i)
+            for name in {nfc(n) for n in (title, *names[i]) if n}:
+                self.by_name[plat][name].add(i)
+                self.by_name[plat][sanitize(name)].add(i)
 
     @classmethod
     def from_db(cls, db_path: str, slugs: list[str] | None = None) -> "Catalogue":
@@ -220,9 +279,15 @@ def platform_of(folder: str, known: set[str]) -> str | None:
 
 
 def stem(name: str) -> str:
-    """The name without its last extension; a name with no dot, or whose dot is followed by a space ("Vol. 2"), is left whole."""
-    m = re.fullmatch(r"(.+)\.[A-Za-z0-9]{1,6}", name)
-    return m.group(1) if m else name
+    """The name without its extension when that is a known ROM, disc or archive extension (GAME_EXTENSIONS); any other name is left
+    whole, so "Game v1.1" and "Vol. 2" keep their dots."""
+    head, dot, ext = name.rpartition(".")
+    return head if dot and head and ext.lower() in GAME_EXTENSIONS else name
+
+
+def nfc(s: str) -> str:
+    """Unicode normal form C: "é" as one character. A file system may hand back "e" and a combining accent; it is the same text."""
+    return unicodedata.normalize("NFC", s)
 
 
 def match(records: list[Record], cat: Catalogue) -> dict:
@@ -248,10 +313,12 @@ def match(records: list[Record], cat: Catalogue) -> dict:
         c = per[plat]
         c["records"] += 1
         name = r.file.replace("\\", "/").rsplit("/", 1)[-1]
-        hits = set(cat.by_serial[plat].get(norm_serial(r.serial), ())) if r.serial else set()
-        if not hits:
-            for form in {name, stem(name)}:
-                hits |= cat.by_name[plat].get(form, set()) | cat.by_name[plat].get(sanitize(form), set())
+        by_name: set[int] = set()
+        for form in {nfc(name), nfc(stem(name))}:
+            by_name |= cat.by_name[plat].get(form, set()) | cat.by_name[plat].get(sanitize(form), set())
+        by_serial = set(cat.by_serial[plat].get(norm_serial(r.serial), ())) if r.serial else set()
+        # a serial decides; when two entries share it (the discs of one game often do), the file's exact name may pick one of them
+        hits = (by_serial & by_name if len(by_serial & by_name) == 1 else by_serial) if by_serial else by_name
         if len(hits) == 1:
             c["matched"] += 1
             own[next(iter(hits))] += 1
@@ -284,7 +351,13 @@ def main() -> int:
     if a.cmd == "scan":
         if not Path(a.root).is_dir():
             sys.exit(f"not a folder: {a.root}")
-        records = scan(a.root)
+        why = out_of_place(a.out)
+        if why:
+            sys.exit(f"not written: {why}")
+        try:
+            records = scan(a.root)
+        except InventoryError as e:
+            sys.exit(f"not written: {e}")
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(dump(records), encoding="utf-8")
         by = collections.Counter(r.platform for r in records)

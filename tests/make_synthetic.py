@@ -71,6 +71,7 @@ CARD = [
     ("SFC", "Moss _ Ember_ Dusk (USA).sfc", 1_048_576, "", ""),               # the folded name
     ("GBA", "Twin Kites.gba", 2_097_152, "", ""),                             # fits two entries
     ("PS", "anything.chd", 300_000_000, "", "zzus 90002"),                    # a serial two entries share
+    ("PS", "Hollow Compass (USA) (Disc 1).chd", 500_000_000, "", "ZZUS-90002"),  # the same shared serial, settled by the file's exact name
     ("SFC", "Nettle Almanac (USA) (Rev 2).sfc", 1, "", ""),                   # a Game Boy Advance name in the Super Nintendo folder: never matches
     ("GBA", "Homebrew Thing (World).gba", 65_536, "", ""),                    # nothing in the catalogue
     ("WonderBox", "Mystery.bin", 10, "", ""),                                 # a folder that is no platform

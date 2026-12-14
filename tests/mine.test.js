@@ -17,6 +17,11 @@
  *   - the absent list against the rules the view states
  *   - the filter survives being written to an address and read back, and a link that names it is skipped when no collection is loaded
  *   - nothing the new view, the new chips or the new filter draw holds a download locator, a link or a way to open or export anything
+ *   - a coverage bar's count is the number of rows its click shows in Browse
+ *   - while the filter is set in any way (Absent, Owned excluded, Owned, ...), on entries or links: the entry card asks the server for
+ *     nothing and shows no file name, host, pack, file number or raw row; Copy and CSV are not offered and exportRows gives nothing;
+ *     the slice's SQL names no entry. With the filter off, the same card and the same exports are what they were (so these checks can fail)
+ *   - a file too large to be an inventory is refused before it is read, and a file the browser cannot read is reported
  */
 const fs = require('fs'), vm = require('vm'), zlib = require('zlib'), path = require('path'), os = require('os'), assert = require('assert'), cp = require('child_process');
 const { DatabaseSync } = require('node:sqlite');
@@ -34,7 +39,7 @@ const ctx = vm.createContext({ window: { ROMGI: { mode: 'local', data: '' }, add
   history: {}, localStorage: { getItem: () => null, setItem() {} }, console, performance, TextDecoder, setTimeout, clearTimeout, Intl, structuredClone, requestAnimationFrame: () => 0, cancelAnimationFrame() {},
   matchMedia: () => ({ addEventListener() {} }), MutationObserver: inert(), IntersectionObserver: inert(), innerWidth: 1400, innerHeight: 900, fetch: () => Promise.reject(new Error('no network in tests')),
   addEventListener() {}, removeEventListener() {}, Uint8Array, Uint16Array, Uint32Array, Int16Array, Int32Array, Float32Array, Float64Array, App0 });
-vm.runInContext(files.map(f => fs.readFileSync(path.join(jsDir, f), 'utf8')).join('\n') + '\nObject.assign(App0, { App, prepare, Slicer, Url, Hooks, Mine, attachOwned, detachOwned, mineCoverage, mineAbsent, mineSql, entryCells, DEFAULT_UI, TABS, GROUPS });', ctx);
+vm.runInContext(files.map(f => fs.readFileSync(path.join(jsDir, f), 'utf8')).join('\n') + '\nObject.assign(App0, { App, prepare, Slicer, Url, Hooks, Mine, attachOwned, detachOwned, mineCoverage, mineAbsent, mineSql, entryCells, DEFAULT_UI, TABS, GROUPS, Drawer, withheld, groupEditions });', ctx);
 const api = App0, App = api.App;
 
 const raw = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(dir, 'dataset.local.json.gz'))).toString('utf8'));
@@ -52,11 +57,17 @@ const slugAt = new Map(Array.from({ length: E.n }, (_, i) => [D.slugOf(i), i]));
 const pairs = Object.entries(matched).map(([slug, c]) => { assert.ok(slugAt.has(slug), `inventory.py matched an entry the dataset does not have: ${slug}`); return [slugAt.get(slug), c]; });
 const copiesOf = new Map(pairs);
 assert.ok(pairs.length > 40 && pairs.some(p => p[1] > 1), 'the invented card should own several dozen entries, one of them twice');
+// a title, worked out here from the raw titles: one platform, the title without its (…) and […] tags, add-on content apart
+const ADDON = ['(dlc', '(addon', '(update', '(theme'], famKey = i => `${E.platform[i]}|${E.title[i].replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()}|${ADDON.some(t => E.title[i].toLowerCase().includes(t)) ? 1 : 0}`;
+const ownedTitles = new Set(pairs.map(p => famKey(p[0])));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mine-')), dbCopy = path.join(tmp, 'romdb.db');
 fs.copyFileSync(path.join(dir, 'romdb.db'), dbCopy);
 const db = new DatabaseSync(dbCopy);
 db.exec('CREATE TABLE my_collection (slug TEXT PRIMARY KEY, copies INTEGER NOT NULL)');
 { const ins = db.prepare('INSERT INTO my_collection VALUES (?, ?)'); for (const [slug, c] of Object.entries(matched)) ins.run(slug, c); }
+// the entries whose title the card holds in some edition (this one or another), from the titles regrouped above
+db.exec('CREATE TABLE title_owned (slug TEXT PRIMARY KEY)');
+{ const ins = db.prepare('INSERT INTO title_owned VALUES (?)'); for (let i = 0; i < E.n; i++) if (ownedTitles.has(famKey(i))) ins.run(D.slugOf(i)); }
 const one = sql => Object.values(db.prepare(sql).get())[0];
 process.on('exit', () => { try { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* nothing to tidy */ } });
 
@@ -84,15 +95,17 @@ const S = new api.Slicer(D);
 App.S = S;
 assert.strictEqual(S.facets.map(f => f.id).filter(id => id !== 'own').join(','), idsBefore);
 assert.strictEqual(JSON.stringify(S.facets.filter(f => f.id !== 'own').map(f => Array.from(S.base.entries[f.id]))), baseBefore, 'loading a collection changed another filter\'s counts');
-const own = S.byId.own, OWNED = 0, COPIES = 1, ABSENT = 2;
-const isVal = (i, v) => (v === OWNED ? copiesOf.has(i) : v === COPIES ? (copiesOf.get(i) || 0) > 1 : !copiesOf.has(i));          // the definition, from inventory.py's answer alone
+const own = S.byId.own, OWNED = 0, COPIES = 1, TITLE = 2, ABSENT = 3, VALUES = [0, 1, 2, 3];
+// the definition, from inventory.py's answer and the titles regrouped here alone: Absent is a title of which no edition is owned
+const isVal = (i, v) => (v === OWNED ? copiesOf.has(i) : v === COPIES ? (copiesOf.get(i) || 0) > 1 : v === TITLE ? ownedTitles.has(famKey(i)) : !ownedTitles.has(famKey(i)));
 {
-  const c = Array.from(S.base.entries.own), nOwn = pairs.length, nDup = pairs.filter(p => p[1] > 1).length;
-  assert.deepStrictEqual(c.slice(0, 3), [nOwn, nDup, E.n - nOwn]);
-  assert.deepStrictEqual(c.slice(0, 3), [one('SELECT COUNT(*) FROM my_collection'), one('SELECT COUNT(*) FROM my_collection WHERE copies > 1'), one('SELECT COUNT(*) FROM entries WHERE slug NOT IN (SELECT slug FROM my_collection)')]);
+  const c = Array.from(S.base.entries.own), nOwn = pairs.length, nDup = pairs.filter(p => p[1] > 1).length, nTitle = Array.from({ length: E.n }, (_, i) => i).filter(i => ownedTitles.has(famKey(i))).length;
+  assert.ok(nTitle > nOwn, 'the invented card should own some titles in one edition only, or Title owned is not tested');
+  assert.deepStrictEqual(c.slice(0, 4), [nOwn, nDup, nTitle, E.n - nTitle]);
+  assert.deepStrictEqual(c.slice(0, 4), [one('SELECT COUNT(*) FROM my_collection'), one('SELECT COUNT(*) FROM my_collection WHERE copies > 1'), one('SELECT COUNT(*) FROM title_owned'), one('SELECT COUNT(*) FROM entries WHERE slug NOT IN (SELECT slug FROM title_owned)')]);
   const cl = Array.from(S.base.links.own);
-  assert.deepStrictEqual(cl.slice(0, 3), [0, 1, 2].map(v => { let n = 0; for (let l = 0; l < L.n; l++) if (isVal(L.eo[l], v)) n++; return n; }));
-  ok(`unfiltered: ${nOwn} owned, ${nDup} of them more than once, ${E.n - nOwn} absent, by walking the entries and by SQL; link counts too`);
+  assert.deepStrictEqual(cl.slice(0, 4), VALUES.map(v => { let n = 0; for (let l = 0; l < L.n; l++) if (isVal(L.eo[l], v)) n++; return n; }));
+  ok(`unfiltered: ${nOwn} owned, ${nDup} of them more than once, ${nTitle} entries of a title owned in some edition, ${E.n - nTitle} absent, by walking the entries and by SQL; link counts too`);
 }
 
 // ---- random slices
@@ -100,7 +113,7 @@ let seed = 20261213;
 const rnd = () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const pick = a => a[Math.floor(rnd() * a.length)];
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const OWN_SQL = ['e.slug IN (SELECT slug FROM my_collection)', 'e.slug IN (SELECT slug FROM my_collection WHERE copies > 1)', 'e.slug NOT IN (SELECT slug FROM my_collection)'];
+const OWN_SQL = ['e.slug IN (SELECT slug FROM my_collection)', 'e.slug IN (SELECT slug FROM my_collection WHERE copies > 1)', 'e.slug IN (SELECT slug FROM title_owned)', 'e.slug NOT IN (SELECT slug FROM title_owned)'];
 /** Does entry i pass the collection filter as it is set? The same reading every filter has: any of the included values, none of the excluded. */
 const passOwn = (i, s) => !s || ((!s.inc.size || (s.mode === 'all' && s.inc.size > 1 ? [...s.inc].every(v => isVal(i, v)) : [...s.inc].some(v => isVal(i, v)))) && ![...s.exc].some(v => isVal(i, v)));
 const ownSql = s => {
@@ -130,7 +143,7 @@ for (let round = 0; round < rounds; round++) {
   let s = null;
   if (rnd() < 0.75) {
     s = { inc: new Set(), exc: new Set(), mode: 'any' };
-    for (let k = 0, nv = 1 + Math.floor(rnd() * 2); k < nv; k++) { const v = Math.floor(rnd() * 3); if (rnd() < 0.3 && !s.inc.has(v)) s.exc.add(v); else if (!s.exc.has(v)) s.inc.add(v); }
+    for (let k = 0, nv = 1 + Math.floor(rnd() * 2); k < nv; k++) { const v = Math.floor(rnd() * 4); if (rnd() < 0.3 && !s.inc.has(v)) s.exc.add(v); else if (!s.exc.has(v)) s.inc.add(v); }
     S.state.f.own = s; S.changed(); withOwn++;
   }
   const linkActive = cl.length > 0;
@@ -146,19 +159,19 @@ for (let round = 0; round < rounds; round++) {
     sqlChecks += 2;
   }
   // the filter's own counts follow every other filter and not itself
-  const counts = Array.from(S.counts('own')).slice(0, 3);
-  const wantCounts = [0, 1, 2].map(v => (state.grain === 'entries' ? visE.filter(i => isVal(i, v)).length : visL.filter(l => isVal(L.eo[l], v)).length));
+  const counts = Array.from(S.counts('own')).slice(0, 4);
+  const wantCounts = VALUES.map(v => (state.grain === 'entries' ? visE.filter(i => isVal(i, v)).length : visL.filter(l => isVal(L.eo[l], v)).length));
   same(JSON.stringify(counts), JSON.stringify(wantCounts), `round ${round}: the filter's counts (${state.grain})`);
   // as a pivot dimension, against platform and against source
   for (const [other, measure] of [['plat', 'entries'], ['plat', 'links'], ['src', 'links'], ['ra', 'entries']]) {
     const x = S.crosstab('own', other, measure), of = S.byId[other];
-    for (let k = 0; k < 3; k++) {
-      const v = Math.floor(rnd() * 3), b = Math.floor(rnd() * of.n);
+    for (let k = 0; k < 4; k++) {
+      const v = Math.floor(rnd() * 4), b = Math.floor(rnd() * of.n);
       const want = measure === 'entries' ? wantE.filter(i => isVal(i, v) && of.col[i] === b).length
         : wantL.filter(l => isVal(L.eo[l], v) && (of.level === 'l' ? of.col[l] : of.col[L.eo[l]]) === b).length;
-      same(x.cells[v * x.nc + b], want, `round ${round}: cell ${['owned', 'copies', 'absent'][v]} x ${other}[${b}] ${measure}`);
+      same(x.cells[v * x.nc + b], want, `round ${round}: cell ${['owned', 'copies', 'title', 'absent'][v]} x ${other}[${b}] ${measure}`);
     }
-    const flip = S.crosstab(other, 'own', measure), v = Math.floor(rnd() * 3), b = Math.floor(rnd() * of.n);
+    const flip = S.crosstab(other, 'own', measure), v = Math.floor(rnd() * 4), b = Math.floor(rnd() * of.n);
     same(flip.cells[b * flip.nc + v], x.cells[v * x.nc + b], `round ${round}: the same cell with the axes swapped`);
   }
   for (const m of ['entries', 'links']) {
@@ -169,8 +182,6 @@ for (let round = 0; round < rounds; round++) {
   // coverage: entry columns against the query the view prints; title columns against titles regrouped from the raw titles
   if (round % 3 === 0) {
     const cov = api.mineCoverage(S), q = api.mineSql(S);
-    const ADDON = ['(dlc', '(addon', '(update', '(theme'], famKey = i => `${E.platform[i]}|${E.title[i].replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()}|${ADDON.some(t => E.title[i].toLowerCase().includes(t)) ? 1 : 0}`;
-    const ownedTitles = new Set(pairs.map(p => famKey(p[0])));
     const want = D.dims.platforms.map(() => ({ titles: new Set(), owned: new Set(), entries: 0, ownedEntries: 0, copies: 0 }));
     for (const i of visE) {                                   // the slice without the collection filter
       const w = want[E.platform[i]], k = famKey(i);
@@ -230,7 +241,7 @@ S.state = { grain: 'entries', q: '', f: {} }; S.changed();
 // ---- links
 {
   App.ui = JSON.parse(JSON.stringify(api.DEFAULT_UI)); App.ui.view = 'browse'; App.sel = null; App.saveUI = () => {}; api.Url.enabled = true;
-  for (const [st, text] of [[{ inc: [ABSENT], exc: [] }, 'f.own=absent'], [{ inc: [OWNED, ABSENT], exc: [] }, 'f.own=owned,absent'], [{ inc: [], exc: [COPIES] }, 'x.own=copies'], [{ inc: [OWNED], exc: [COPIES] }, 'f.own=owned&x.own=copies']]) {
+  for (const [st, text] of [[{ inc: [ABSENT], exc: [] }, 'f.own=absent'], [{ inc: [OWNED, ABSENT], exc: [] }, 'f.own=owned,absent'], [{ inc: [], exc: [COPIES] }, 'x.own=copies'], [{ inc: [OWNED], exc: [COPIES] }, 'f.own=owned&x.own=copies'], [{ inc: [TITLE], exc: [OWNED] }, 'f.own=title&x.own=owned']]) {
     S.state = { grain: 'entries', q: '', f: { own: { inc: new Set(st.inc), exc: new Set(st.exc), mode: 'any' }, plat: { inc: new Set([0]), exc: new Set(), mode: 'any' } } }; S.changed();
     const want = JSON.stringify(S.serialize()), hash = '#' + api.Url.encode();
     assert.ok(hash.includes(text), `${hash} should say ${text}`);
@@ -238,17 +249,17 @@ S.state = { grain: 'entries', q: '', f: {} }; S.changed();
     assert.strictEqual(api.Url.apply(api.Url.parse(hash)), 0);
     assert.strictEqual(JSON.stringify(S.serialize()), want, `the slice changed on the way: ${hash}`);
   }
-  for (let v = 0; v < 3; v++) assert.strictEqual(own.untok(own.tok(v)), v);
+  for (const v of VALUES) assert.strictEqual(own.untok(own.tok(v)), v);
   assert.strictEqual(own.untok('mine'), -1);
   App.S = before; before.state = { grain: 'entries', q: '', f: {} };
   assert.strictEqual(api.Url.apply(api.Url.parse('#browse?f.own=absent&f.plat=gba')), 1, 'with no collection, a link that names the filter should count one part as not here');
   assert.deepStrictEqual(Object.keys(before.state.f), ['plat']);
   App.S = S;
-  ok('the filter is written as f.own=owned, copies or absent and reads back as itself; without a collection that part of a link is skipped and counted');
+  ok('the filter is written as f.own=owned, copies, title or absent and reads back as itself; without a collection that part of a link is skipped and counted');
 }
 
 // ---- what the new parts of the page draw
-{
+function drawnChecks() {
   const con = new DatabaseSync(path.join(dir, 'romdb.db'), { readOnly: true }), locators = new Set();
   for (const r of con.prepare('SELECT url, filename, host, source_url, torrent_infohash, torrent_file_path FROM links').all()) for (const v of Object.values(r)) if (v) locators.add(v);
   for (const r of con.prepare('SELECT infohash, magnet FROM torrents').all()) for (const v of Object.values(r)) if (v) locators.add(v);
@@ -291,9 +302,142 @@ print(json.dumps(serve.load_inventory(inventory.read(inv), "inventory.tsv")))`, 
   const shown = [...linkNames].filter(n => !titles.has(n) && rest.includes(n));
   assert.deepStrictEqual(shown, [], 'link names were drawn');
   const acts = new Set([...all.matchAll(/data-act="([a-z0-9-]+)"/g)].map(m => m[1]));
-  assert.deepStrictEqual([...acts].sort(), ['copy', 'facet2', 'minef', 'mineforget', 'minepick', 'minescale', 'twin'], 'the new parts of the page offer an action this test does not know');
+  assert.deepStrictEqual([...acts].sort(), ['copy', 'minecov', 'minef', 'mineforget', 'minepick', 'minescale', 'twin'], 'the new parts of the page offer an action this test does not know');
+  assert.ok(all.includes(`data-act="minecov" data-f="plat"`) && all.includes(`data-v2="${TITLE}"`) && all.includes(`data-v2="${ABSENT}"`), 'the coverage bars should filter to Title owned and to Absent');
   const copied = [...all.matchAll(/data-act="copy" data-text="([^"]*)"/g)].map(m => m[1]);
   assert.ok(copied.length && copied.every(t => t.startsWith('SELECT e.platform, COUNT(*) AS entries')), 'the only thing the view copies is its own query');
   ok(`${drawn.length.toLocaleString()} pieces of markup (the view in ${D.dims.platforms.length * 3} states, every Browse row, the quick filter, the empty and the refused states): no locator out of ${locators.size.toLocaleString()}, no address, no link, nothing to open or export`);
+  return { locators, res };
 }
-console.log('ALL PASS');
+
+main().then(() => console.log('ALL PASS'), e => { console.error(e); process.exit(1); });
+
+async function main() {
+  const { locators, res } = drawnChecks();
+  api.Mine.take(res);
+  assert.ok(D.own && D.detailReady, 'the collection and the titles should be there for the checks below');
+
+  // ---- a coverage bar's count is the number of rows its click shows (Browse, one row per title)
+  {
+    const T = new api.Slicer(D);
+    App.S = T; App.ui = JSON.parse(JSON.stringify(api.DEFAULT_UI)); App.ui.browse.group = true;
+    const states = [() => ({}), () => ({ reg: { inc: new Set([2]), exc: new Set(), mode: 'any' } }), () => ({ own: { inc: new Set([OWNED]), exc: new Set([COPIES]), mode: 'any' } }),
+      () => ({ src: { inc: new Set([1]), exc: new Set(), mode: 'any' }, plat: { inc: new Set([0, 1, 3]), exc: new Set(), mode: 'any' } }), () => ({ flag: { inc: new Set(), exc: new Set([0]), mode: 'any' } })];
+    let bars = 0;
+    for (const make of states) {
+      T.state = { grain: 'entries', q: '', f: make() }; T.changed();
+      const cov = api.mineCoverage(T);
+      cov.forEach((r, v) => {
+        if (!r.titles) return;
+        for (const [v2, want] of [[TITLE, r.owned], [ABSENT, r.titles - r.owned]]) {
+          T.state = { grain: 'entries', q: '', f: make() }; T.changed();
+          App.handlers.minecov({ dataset: { f: 'plat', v: String(v), f2: 'own', v2: String(v2) } });
+          const rows = api.groupEditions(T.sorted('entries', 'title', 1));
+          assert.strictEqual(rows.length, want, `${D.dims.platforms[v].id}, ${v2 === TITLE ? 'Owned' : 'Absent'} segment, slice ${JSON.stringify(make(), (k, x) => (x instanceof Set ? [...x] : x))}: the bar counts ${want} titles, its click shows ${rows.length} rows`);
+          bars++;
+        }
+      });
+    }
+    ok(`${bars} coverage segments in ${states.length} slices: each count equals the rows its click shows in Browse`);
+  }
+
+  // ---- with the collection filter on in any way: no file details in the card, no request for them, no Copy or CSV, no entry in the SQL
+  {
+    const T = new api.Slicer(D);
+    App.S = T; App.ui = JSON.parse(JSON.stringify(api.DEFAULT_UI)); App.ui.view = 'browse'; App.sel = null; App.saveUI = () => {}; App.renderView = () => {};
+    api.Url.enabled = false; api.Url.pending = null;
+    // a document with the drawer and the toast; Browse's scrolling table and the card's cover are not there, so nothing is painted into them
+    const el = () => ({ innerHTML: '', textContent: '', hidden: false, style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      setAttribute() {}, addEventListener() {}, remove() {}, querySelector: () => el(), querySelectorAll: () => [] });
+    const drawer = el(), toastEl = el();
+    ctx.document = { querySelector: s => (s === '#drawer' ? drawer : s === '#toast' ? toastEl : s === '#vt-scroll' || s === '.dr-art img' ? null : el()), querySelectorAll: () => [] };
+    const asked = [];
+    ctx.fetch = (url, opts) => { asked.push(`${(opts && opts.method) || 'GET'} ${url}`); return Promise.resolve({ ok: true, status: 200, json: async () => ({ entry: {}, regions: [], links: [] }) }); };
+    const tick = () => new Promise(r => setTimeout(r, 0));
+    const packWords = D.dims.packs.flatMap(p => [p.label, p.name, p.infohash]).filter(Boolean);
+    assert.ok(packWords.length, 'the invented catalogue should have a torrent pack, or the pack checks prove nothing');
+    const hasPackIdx = i => { const [a, z] = D.entryLinks(i); for (let l = a; l < z; l++) if (L.pack[l] >= 0 && L.tidx[l] >= 0) return true; return false; };
+    const NOTICE = 'File names, URLs and raw rows appear when the explorer runs locally against the database.';
+    const clean = (html, what) => {
+      for (const loc of locators) assert.ok(!html.includes(loc), `${what}: a download locator was drawn: ${loc}`);
+      for (const w of packWords) assert.ok(!html.includes(w), `${what}: a torrent pack was named: ${w}`);
+      for (const word of ['LOCATOR', 'file #', 'torrent pack', 'Raw rows', 'class="raw"', 'filename', 'torrent_infohash', 'This entry in SQL', 'l2 more']) assert.ok(!html.includes(word), `${what}: the card drew "${word}"`);
+      assert.ok(html.includes(NOTICE) && html.includes(api.withheld()), `${what}: the card should say why file details are not shown`);
+    };
+    const mk = (inc, exc) => ({ inc: new Set(inc), exc: new Set(exc), mode: 'any' });
+    const LOCKED = [['Absent', mk([ABSENT], [])], ['Owned excluded', mk([], [OWNED])], ['Owned', mk([OWNED], [])], ['Title owned excluded', mk([], [TITLE])]];
+    let cards = 0;
+    for (const grain of ['entries', 'links']) {
+      for (const [name, st] of LOCKED) {
+        const what = `${name}, ${grain}`;
+        T.state = { grain, q: '', f: { own: { inc: new Set(st.inc), exc: new Set(st.exc), mode: 'any' } } }; T.changed();
+        assert.ok(api.withheld(), `${what}: the filter is on, so file details and exports should be held back`);
+        const vis = Array.from(T.visIdx('entries')), i = vis.find(hasPackIdx);
+        assert.ok(i !== undefined, `${what}: the slice should hold an entry with a file in a torrent pack, or this check proves nothing`);
+        // the card, opened directly, stepped through with J and K, and reached from a link
+        asked.length = 0; App.sel = i; api.Drawer.render(); await tick();
+        clean(drawer.innerHTML, `${what}: the card`); cards++;
+        assert.strictEqual(await api.Drawer.detail(i), null, `${what}: the card's rows were fetched`);
+        for (const dir of [1, 1, -1]) { api.Drawer.step(dir); await tick(); clean(drawer.innerHTML, `${what}: the card after ${dir > 0 ? 'J' : 'K'}`); cards++; }
+        api.Url.enabled = true;
+        const hash = `#browse?${st.inc.size ? 'f' : 'x'}.own=${own.tok([...st.inc, ...st.exc][0])}&c=${encodeURIComponent(D.slugOf(i))}`;
+        assert.strictEqual(api.Url.apply(api.Url.parse(hash)), 0, hash);
+        T.state.grain = grain; T.changed(); App.sel = null;
+        await api.Url.openPendingCard(); await tick();
+        assert.strictEqual(App.sel, i, `${hash} should open the card`);
+        clean(drawer.innerHTML, `${what}: the card from ${hash}`); cards++;
+        api.Url.enabled = false;
+        assert.deepStrictEqual(asked, [], `${what}: the page asked the server for ${asked.join(', ')}`);
+        // Copy and CSV: not drawn, refused if called, and exportRows gives nothing on either grain
+        for (const g of ['entries', 'links']) for (const [limit, sep] of [[1e6, ','], [3000, '\t']]) assert.strictEqual(T.exportRows(g, 'title', 1, limit, sep), '', `${what}: exportRows(${g}) gave rows`);
+        for (const m of ['copy', 'csv']) { toastEl.textContent = ''; App.handlers.export({ dataset: { m } }); assert.strictEqual(toastEl.textContent, api.withheld(), `${what}: ${m} was not refused`); }
+        const view = { innerHTML: '', clientWidth: 1400 };
+        App.views.browse.render(view);
+        assert.ok(!view.innerHTML.includes('data-act="export"') && view.innerHTML.includes(api.withheld()), `${what}: Browse offers Copy or CSV`);
+        if (grain === 'links') assert.ok(!view.innerHTML.includes('>File #<') && !view.innerHTML.includes('Torrent pack'), `${what}: the links table shows packs or file numbers`);
+        // the slice's SQL, and the view's, name no entry: no slug of what the filter leaves, nor of anything else
+        const texts = [T.sql().select, T.sql().count, api.mineSql(T).text].join('\n');
+        assert.ok(texts.includes('no SQL equivalent'), `${what}: the slice's SQL should say the filter has no SQL form`);
+        for (let j = 0; j < E.n; j++) assert.ok(!texts.includes(`'${D.slugOf(j)}'`), `${what}: the SQL names an entry: ${D.slugOf(j)}`);
+      }
+    }
+    ok(`${LOCKED.length} settings of the collection filter on both grains: ${cards} cards (opened, stepped with J and K, from a link) drew no locator, pack, file number or raw row and asked the server for nothing; Copy, CSV and exportRows gave nothing; no SQL named an entry`);
+
+    // ... and with the filter off, the same card and exports are what they always were (which is also what makes the checks above able to fail)
+    for (const grain of ['entries', 'links']) {
+      T.state = { grain, q: '', f: {} }; T.changed();
+      assert.strictEqual(api.withheld(), '', 'with no collection filter nothing should be held back');
+      const i = Array.from(T.visIdx('entries')).find(hasPackIdx);
+      asked.length = 0; App.sel = i; api.Drawer.cache.clear(); api.Drawer.render(); await tick();
+      const html = drawer.innerHTML;
+      assert.ok(/file #\d/.test(html) && packWords.some(w => html.includes(w)) && html.includes('This entry in SQL') && html.includes('class="raw"'), 'without the filter the card should show packs, file numbers and its SQL');
+      assert.ok(!html.includes(NOTICE), 'without the filter the local card should not say file details are hidden');
+      assert.deepStrictEqual(asked, [`GET /api/entry?slug=${encodeURIComponent(D.slugOf(i))}`], 'without the filter the card should ask for its rows');
+      const rows = T.exportRows(grain, 'title', 1, 1e6, ',');
+      assert.ok(rows.split('\n').length > 100 && (grain === 'entries' ? rows.startsWith('slug,') : rows.includes('torrent_file_index')), `without the filter exportRows(${grain}) should give the rows`);
+      const view = { innerHTML: '', clientWidth: 1400 };
+      App.views.browse.render(view);
+      assert.ok(view.innerHTML.includes('data-act="export" data-m="copy"') && view.innerHTML.includes('data-act="export" data-m="csv"'), 'without the filter Browse should offer Copy and CSV');
+      if (grain === 'links') assert.ok(view.innerHTML.includes('Torrent pack'), 'without the filter the links table should have its pack column');
+    }
+    // a card opened before the filter is set is drawn again without its file details when it is
+    T.state = { grain: 'entries', q: '', f: {} }; T.changed(); api.Drawer.render(); await tick();
+    assert.ok(drawer.innerHTML.includes('This entry in SQL'));
+    T.state.f.own = mk([ABSENT], []); T.changed(); api.Drawer.refresh();
+    clean(drawer.innerHTML, 'a card open when the filter was set');
+    ok('with the filter off the card shows packs, file numbers and its SQL and asks for its rows, and Copy, CSV and exportRows work as before; an open card hides its file details once the filter is set');
+
+    // ---- a file too large to be an inventory, or one the browser cannot read: reported, nothing read, nothing sent
+    T.state = { grain: 'entries', q: '', f: {} }; T.changed(); App.ui.view = 'mine'; asked.length = 0;
+    let read = 0;
+    assert.strictEqual(await api.Mine.load({ name: 'huge.tsv', size: (64 << 20) + 1, text: async () => { read++; return ''; } }), false);
+    assert.ok(read === 0 && /huge\.tsv is larger than 64 MB/.test(api.Mine.error), `a large file was read or not reported: ${api.Mine.error}`);
+    assert.ok(await api.Mine.load({ name: 'gone.tsv', size: 10, text: () => Promise.reject(new Error('the file is no longer there')) }) === false && /could not be read: the file is no longer there/.test(api.Mine.error), `a read failure vanished: ${api.Mine.error}`);
+    const v = { innerHTML: '' }; App.views.mine.render(v);
+    assert.ok(v.innerHTML.includes('That file was not loaded.') && v.innerHTML.includes('the file is no longer there'), 'the view should show why the file was not loaded');
+    assert.deepStrictEqual(asked, [], 'a file that was refused in the page was sent');
+    assert.ok(api.Mine.state.loaded, 'a refused file should leave the collection shown as it was');
+    api.Mine.error = '';
+    ok('a file over 64 MB is refused before it is read, a file the browser cannot read is reported, and neither is sent');
+  }
+}

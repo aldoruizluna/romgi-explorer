@@ -13,10 +13,13 @@ answers are searched for every download locator the catalogue holds (they all ca
 """
 import http.client
 import json
+import re
+import socket
 import sqlite3
 import sys
 import tempfile
 import threading
+import unicodedata
 import unittest
 import zipfile
 import zlib
@@ -95,8 +98,34 @@ class Matching(Synthetic):
         res = self.one("PS", "anything.chd", "ZZUS-90002")
         self.assertEqual(res["own"], {})
         self.assertEqual(len(res["ambiguous"][0][2]), 2)
-        # ... while the disc's own name settles it
-        self.assertEqual(self.one("PS", "Hollow Compass (USA) (Disc 2).chd")["own"], {self.at("ps1", "Hollow Compass (USA) (Disc 2)"): 1})
+        # ... while the disc's own name settles it, with the shared serial or without one
+        disc2 = {self.at("ps1", "Hollow Compass (USA) (Disc 2)"): 1}
+        self.assertEqual(self.one("PS", "Hollow Compass (USA) (Disc 2).chd")["own"], disc2)
+        self.assertEqual(self.one("PS", "Hollow Compass (USA) (Disc 2).chd", "ZZUS-90002")["own"], disc2)
+        # a serial one entry has decides, whatever the file is called
+        self.assertEqual(self.one("PS", "Hollow Compass (USA) (Disc 2).chd", "ZZUS-90001")["own"], {self.at("ps1", "Granite Lullaby (USA)"): 1})
+
+    def test_unicode_spellings_of_one_name_are_the_same_name(self):
+        """A file system may store "é" as "e" and a combining accent (NFD); the catalogue writes it as one character (NFC), or the other
+        way round. Those are the same text, so they match; a different letter does not."""
+        composed, decomposed = "Crème Brûlée Rally", unicodedata.normalize("NFD", "Crème Brûlée Rally")
+        self.assertNotEqual(composed, decomposed)
+        for catalogue_form, file_form in ((composed, decomposed), (decomposed, composed), (composed, composed)):
+            cat = I.Catalogue([("gba", catalogue_form, ""), ("gba", "Other Game", "")], [[f"{catalogue_form} (Europe)"], []])
+            for file in (f"{file_form}.gba", f"{file_form} (Europe).zip"):
+                self.assertEqual(I.match([I.Record("GBA", file, 1, "", "")], cat)["own"], {0: 1}, ascii(file))
+        cat = I.Catalogue([("gba", composed, "")], [[]])
+        self.assertEqual(I.match([I.Record("GBA", "Creme Brulee Rally.gba", 1, "", "")], cat)["own"], {}, "accents are not dropped")
+
+    def test_only_a_known_extension_is_dropped(self):
+        self.assertEqual(I.stem("Game v1.1"), "Game v1.1")
+        self.assertEqual(I.stem("Game v1.1.zip"), "Game v1.1")
+        self.assertEqual(I.stem("Some Game.GBA"), "Some Game")
+        self.assertEqual(I.stem("Vol. 2"), "Vol. 2")
+        self.assertEqual(I.stem(".zip"), ".zip")
+        cat = I.Catalogue([("gba", "Game v1.1", ""), ("gba", "Game v1", "")], [[], []])
+        for file, want in (("Game v1.1", {0: 1}), ("Game v1.1.gba", {0: 1}), ("Game v1.gba", {1: 1})):
+            self.assertEqual(I.match([I.Record("gba", file, 1, "", "")], cat)["own"], want, file)
 
     def test_duplicates(self):
         recs = [I.Record("GBA", f, 1, "", "") for f in ("Nettle Almanac (USA) (Rev 2).zip", "copy/Nettle Almanac (USA) (Rev 2).gba", "Nettle Almanac.gba")]
@@ -131,6 +160,9 @@ class Matching(Synthetic):
             names.setdefault(entry, set()).add(name)
         con.close()
         fold = lambda s: "".join("_" if c in "&*/:`<>?\\|" else c for c in s)
+        same = lambda a, b: unicodedata.normalize("NFC", a) == unicodedata.normalize("NFC", b)
+        # the file types this invented card has, spelled out here rather than read from inventory.py
+        card_types = (".zip", ".gba", ".sfc", ".chd", ".bin")
         own, amb, un, unknown = {}, 0, 0, 0
         for r in self.records:
             plat = I.platform_of(r.platform, set(self.cat.platforms))
@@ -138,11 +170,13 @@ class Matching(Synthetic):
                 unknown += 1
                 continue
             last = r.file.split("/")[-1]
-            forms = {last, last.rsplit(".", 1)[0]}
+            forms = {last} | {last[: -len(t)] for t in card_types if last.lower().endswith(t)}
             serial = "".join(c for c in r.serial.upper() if c.isalnum())
-            hits = [i for i, s in enumerate(self.slugs) if self.rows[s][1] == plat and serial and "".join(c for c in self.rows[s][3].upper() if c.isalnum()) == serial]
-            if not hits:
-                hits = [i for i, s in enumerate(self.slugs) if self.rows[s][1] == plat and any(f in ({n, fold(n)}) for n in {self.rows[s][2], *names.get(s, ())} for f in forms | {fold(x) for x in forms})]
+            by_serial = [i for i, s in enumerate(self.slugs) if self.rows[s][1] == plat and serial and "".join(c for c in self.rows[s][3].upper() if c.isalnum()) == serial]
+            by_name = [i for i, s in enumerate(self.slugs) if self.rows[s][1] == plat
+                       and any(same(f, n) for n in {self.rows[s][2], *names.get(s, ())} for n in (n, fold(n)) for f in forms | {fold(x) for x in forms})]
+            named = [i for i in by_serial if i in by_name]
+            hits = (named if len(named) == 1 else by_serial) if by_serial else by_name
             if len(hits) == 1:
                 own[hits[0]] = own.get(hits[0], 0) + 1
             elif hits:
@@ -180,6 +214,21 @@ class Format(unittest.TestCase):
         self.refused(HEAD + "GBA\tok.gba\t1\n\tx.gba\t1\n", "line 3: the platform and the file name cannot be empty")
         self.refused(HEAD + "GBA\tx.gba\t1\txyz\n", "line 2: a CRC32 is eight hex digits")
         self.refused(HEAD + "GBA\tx\x00.gba\t1\n", "not a text file")
+        self.refused(HEAD + "GBA\tx.gba\t\u00b2\n", "line 2: the size must be a whole number")       # a digit to str.isdigit(), not to int()
+        self.refused(HEAD + "GBA\tx.gba\t\u0663\n", "line 2: the size must be a whole number")
+        self.refused(HEAD + "GBA\tok.gba\t1\nGBA\tx\ud800.gba\t1\n", "line 3: not valid Unicode text")  # a lone surrogate (only JSON can carry one)
+
+    def test_only_a_line_feed_ends_a_line(self):
+        """U+0085, U+2028 and U+2029 occur in garbled file names; they are part of the name, not the end of a line."""
+        names = ["Moji\u0085Name.gba", "Sep\u2028Name.gba", "Para\u2029Name.gba", "Form\x0cFeed.gba", "Group\x1dSep.gba"]
+        recs = [I.Record("GBA", n, 1, "", "") for n in names]
+        self.assertEqual(I.parse(I.dump(recs)), recs)
+        self.assertEqual(I.parse(HEAD.replace("\n", "\r\n") + "GBA\tx.gba\t7\r\n"), [I.Record("GBA", "x.gba", 7, "", "")], "a file written with \\r\\n reads the same")
+
+    def test_dump_refuses_a_name_a_line_cannot_hold(self):
+        for name in ("tab\there.gba", "new\nline.gba", "carriage\rreturn.gba"):
+            with self.assertRaisesRegex(I.InventoryError, "tab or a line break"):
+                I.dump([I.Record("GBA", name, 1, "", "")])
 
     def test_a_file_that_is_not_text_or_not_there(self):
         with tempfile.TemporaryDirectory() as d:
@@ -222,6 +271,16 @@ class Scan(unittest.TestCase):
             ])
             self.assertEqual(I.scan(roms), got, "the folder of console folders can be named directly")
             self.assertEqual(I.parse(I.dump(got)), got)
+            (roms / "GBA" / "Odd\tName.gba").write_bytes(b"x")
+            with self.assertRaisesRegex(I.InventoryError, "1 file name.*tab or a line break.*Odd"):
+                I.scan(d)
+
+    def test_scan_will_not_write_into_the_repository_outside_collection(self):
+        self.assertIn("inside the repository", I.out_of_place(ROOT / "inventory.tsv"))
+        self.assertIn("inside the repository", I.out_of_place(ROOT / "data" / "card.tsv"))
+        self.assertEqual(I.out_of_place(ROOT / "collection" / "inventory.tsv"), "")
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(I.out_of_place(Path(d) / "inventory.tsv"), "")
 
 
 class Server(Synthetic):
@@ -243,13 +302,98 @@ class Server(Synthetic):
         serve.KEPT = cls.kept
         super().tearDownClass()
 
-    def call(self, method, path, body=None, headers=None):
+    def call(self, method, path, body=None, headers=None, raw_headers=False):
         con = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=20)
-        con.request(method, path, json.dumps(body) if body is not None else None, {"Host": "127.0.0.1", **(headers or {})})
+        con.request(method, path, body if isinstance(body, (str, bytes)) else json.dumps(body) if body is not None else None, {"Host": "127.0.0.1", **(headers or {})})
         r = con.getresponse()
         raw = r.read().decode("utf-8")
         con.close()
-        return r.status, raw
+        return (r.status, raw, dict(r.getheaders())) if raw_headers else (r.status, raw)
+
+    def raw_request(self, head: bytes) -> bytes:
+        """Send request headers and no body, and read what comes back: a server that waited for a body would time out here."""
+        with socket.create_connection(("127.0.0.1", self.srv.server_address[1]), timeout=10) as s:
+            s.sendall(head)
+            out = b""
+            while chunk := s.recv(65536):
+                out += chunk
+        return out
+
+    def test_only_the_explorers_own_page_can_post(self):
+        port = self.srv.server_address[1]
+        own = {"X-Romgi": "1", "Content-Type": "application/json"}
+        for headers, why in (({"X-Romgi": "1", "Host": "evil.example"}, "a host that is not this machine"),
+                             ({"X-Romgi": "1", "Host": "127.0.0.1.evil.example"}, "a host that only starts like a loopback address"),
+                             ({}, "no X-Romgi header"),
+                             ({**own, "Origin": "http://evil.example"}, "another site's page"),
+                             ({**own, "Origin": f"http://localhost.evil.example:{port}"}, "another site's page on a look-alike name"),
+                             ({**own, "Origin": "null"}, "a sandboxed page"),
+                             ({**own, "Origin": f"https://127.0.0.1:{port}"}, "another scheme")):
+            for path in ("/api/mine", "/api/mine/forget", "/api/sql"):
+                code, _ = self.call("POST", path, {"text": HEAD, "sql": "SELECT 1"}, headers)
+                self.assertEqual(code, 403, f"{path}: {why}")
+        self.assertEqual(self.call("POST", "/api/mine/forget", {}, {**own, "Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}"})[0], 200, "the page itself")
+        self.assertEqual(self.call("POST", "/api/mine/forget", {}, {**own, "Host": f"127.0.0.1:{port}", "Origin": f"http://localhost:{port}"})[0], 403, "another name for this machine is another origin")
+        self.assertEqual(self.call("POST", "/api/mine/forget", {}, {**own, "Host": f"romgi.localhost:{port}", "Origin": f"http://romgi.localhost:{port}"})[0], 200)
+        # a preflight is not answered with permission, and no answer carries any
+        code, _, headers = self.call("OPTIONS", "/api/mine", None, {"Origin": "http://evil.example", "Access-Control-Request-Method": "POST",
+                                                                   "Access-Control-Request-Headers": "x-romgi"}, raw_headers=True)
+        self.assertFalse(200 <= code < 300, code)
+        self.assertFalse([k for k in headers if k.lower().startswith("access-control-")], headers)
+        _, _, headers = self.call("GET", "/api/mine", None, {"Origin": "http://evil.example"}, raw_headers=True)
+        self.assertFalse([k for k in headers if k.lower().startswith("access-control-")], headers)
+
+    def test_a_body_is_measured_before_it_is_read(self):
+        base = b"POST /api/mine HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Romgi: 1\r\nContent-Type: application/json\r\n"
+        for length, code in ((None, b"411"), (b"many", b"411"), (b"-1", b"411"), (str(serve.MAX_BODY + 1).encode(), b"413"), (b"9" * 30, b"413")):
+            head = base + (b"Content-Length: " + length + b"\r\n" if length is not None else b"") + b"\r\n"
+            answer = self.raw_request(head)                         # no body is sent: refusing must not wait for one
+            self.assertTrue(answer.startswith(b"HTTP/1.1 " + code), (length, answer[:80]))
+            self.assertIn(b"connection: close", answer.lower())
+        self.assertGreaterEqual(serve.MAX_BODY, 2 * I.MAX_BYTES, "an inventory the server accepts must fit in a body it reads")
+        self.assertFalse(serve.KEPT.exists())
+
+    def test_bodies_that_are_not_an_inventory_get_an_answer(self):
+        """Each of these once dropped the connection with a traceback; now each is refused with the reason."""
+        h = {"X-Romgi": "1"}
+        for body, want in (("[1, 2]", "bad json"), ('"text"', "bad json"), ("{bad", "bad json"), (b"\xff\xfe", "bad json"),
+                           ({"text": 7}, "Send the inventory as text"),
+                           ({"text": HEAD + "GBA\tx.gba\t\u00b2\n"}, "line 2: the size must be a whole number"),
+                           ({"text": HEAD + "GBA\tx\ud800.gba\t1\n"}, "line 2: not valid Unicode text")):
+            code, raw = self.call("POST", "/api/mine", body, h)
+            self.assertEqual(code, 400, body)
+            self.assertIn(want, json.loads(raw)["error"], body)
+        self.assertFalse(serve.KEPT.exists(), "a refused body was kept")
+        # the same file named with --inventory: reported, and the explorer starts without it
+        with tempfile.TemporaryDirectory() as d:
+            bad = Path(d) / "card.tsv"
+            bad.write_text(HEAD + "GBA\tx.gba\t\u00b2\n", encoding="utf-8")
+            serve.start_inventory(str(bad), log=lambda *_: None)
+            self.assertEqual(serve.State.mine, {"loaded": False, "error": "line 2: the size must be a whole number of bytes, found '\u00b2'"})
+        serve.State.mine = {"loaded": False}
+
+    def test_two_loads_at_once_keep_one_whole_file(self):
+        texts = [HEAD + "".join(f"GBA\tgame {k} {j}.gba\t{j}\n" for j in range(3000)) for k in range(2)]
+        codes = []
+        threads = [threading.Thread(target=lambda t=t: codes.append(self.call("POST", "/api/mine", {"text": t}, {"X-Romgi": "1"})[0])) for t in texts * 3]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(codes, [200] * 6)
+        self.assertIn(serve.KEPT.read_text(encoding="utf-8"), texts, "the kept copy is a mix of two loads")
+        self.assertEqual(sorted(p.name for p in serve.KEPT.parent.iterdir()), ["inventory.tsv"], "a temporary file was left behind")
+        serve.forget_inventory()
+
+    def test_no_endpoint_answers_with_links_for_the_collection(self):
+        """The server's calls, all of them. /api/entry answers for the one slug it is asked about, as before, and reads nothing of the
+        collection; no call takes the collection and answers with link data. A new call has to be added here, where it is reviewed."""
+        src = (ROOT / "serve.py").read_text(encoding="utf-8")
+        self.assertEqual(set(re.findall(r'"(/api/[a-z][a-z/]*)"', src)),
+                         {"/api/dataset", "/api/entry", "/api/slugs", "/api/mine", "/api/health", "/api/mine/forget", "/api/sql", "/api/sqlcsv"})
+        detail = src[src.index("def entry_detail"):src.index("def run_sql")]
+        self.assertNotIn("mine", detail)
+        self.assertNotIn("State.mine", src[src.index("def do_GET"):src.index('if u.path == "/api/mine"')])
 
     def test_load_report_forget(self):
         text = (self.dir / "inventory.tsv").read_text(encoding="utf-8")
@@ -294,7 +438,13 @@ class Server(Synthetic):
 
     def test_the_repository_ignores_the_kept_copy(self):
         self.assertEqual(self.kept, ROOT / "collection" / "inventory.tsv")
-        self.assertIn("collection/", (ROOT / ".gitignore").read_text().split())
+        ignored = (ROOT / ".gitignore").read_text().split()
+        self.assertIn("collection/", ignored)
+        self.assertIn("/inventory*.tsv", ignored)
+
+    def test_the_page_refuses_what_the_server_would(self):
+        page = (ROOT / "web" / "js" / "60-mine.local.js").read_text(encoding="utf-8")
+        self.assertEqual(int(re.search(r"const MINE_MAX_BYTES = (\d+) << 20;", page).group(1)) << 20, I.MAX_BYTES)
 
 
 if __name__ == "__main__":

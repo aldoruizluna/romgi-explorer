@@ -603,8 +603,9 @@ class Slicer {
     }
     return out;
   }
-  /** Rows as TSV/CSV text for the current grain, up to `limit`. */
+  /** Rows as TSV/CSV text for the current grain, up to `limit`; nothing at all while withheld() holds exports back for this slice. */
   exportRows(grain, sortKey, dir, limit, sep = ',') {
+    if (withheld(this)) return '';
     const { D, E, L } = this, ids = this.sorted(grain, sortKey, dir), n = Math.min(limit, ids.length);
     const q = v => { v = String(v ?? ''); return sep === ',' ? (/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v) : v.replace(/[\t\n]/g, ' '); };
     const lines = [];

@@ -59,22 +59,37 @@ PS	disc-17.chd	400000000		SLUS-00000
 - `file` is the file's name (a path inside the console folder is fine), `size` its bytes. The scanner skips pictures, saves and hidden files,
   writes one line for a cue sheet and its tracks, and for a zip that holds one file takes that file's size and CRC32 from the zip's directory
   without unpacking anything. The catalogue has no checksums, so the CRC32 is carried along and never compared.
-- Blank lines and lines starting with `#` are skipped; anything else that does not fit is refused with the line it is on.
+- Blank lines and lines starting with `#` are skipped; anything else that does not fit is refused with the line it is on. A line ends at a
+  line feed (`\r\n` works too) and nowhere else, so a name with odd characters in it stays one name. A file name that holds a tab or a line
+  break cannot be written into a line: the scanner stops and names it, so you can rename it. The scanner also refuses to write the inventory
+  inside this repository anywhere but `collection/`, and git ignores `collection/` and an `inventory*.tsv` at the top of the checkout.
 
-**Matching is exact and stays on one platform.** A record with a serial the catalogue has on that platform is that entry. Otherwise the
-file's name, with or without its extension, as written or with the characters a file system dislikes turned to underscores (the folding
-`reference.py` uses), must equal an entry's title or the name of one of its links. Nothing is guessed: no ignoring case, no dropping tags, no
-other platform. A file that fits two entries is **ambiguous** and counts for neither; the view lists those, the files that fit nothing, and the
-files that are a second copy of an entry, per platform. `python3 inventory.py match collection/inventory.tsv --db data/romdb.db` prints the same
+**Matching is exact and stays on one platform.** A record with a serial the catalogue has on that platform is that entry; serials are
+compared without case or punctuation (`SLUS-00594` is `slus 00594`), as `reference.py` compares them. When two entries share the serial (the
+discs of one game often do), the file's exact name picks one of them if it can. Otherwise the file's name, as written or without a ROM, disc
+or archive extension (`.zip`, `.chd`, `.gba`, ...; the list is `GAME_EXTENSIONS` in `inventory.py`, so "Game v1.1" keeps its ".1"), as written
+or with the characters a file system dislikes turned to underscores (the folding `reference.py` uses), must equal an entry's title or the name
+of one of its links. Both names are compared in Unicode normal form C: a file system may store "é" as "e" plus a combining accent, and those
+are the same text, not a near match. Nothing else is folded: not the case of a name, not its tags, not another platform. A file that fits two
+entries is **ambiguous** and counts for neither; the view lists those, the files that fit nothing, and the files that are a second copy of an
+entry, per platform. `python3 inventory.py match collection/inventory.tsv --db data/romdb.db` prints the same
 table in a terminal.
 
-With an inventory loaded the explorer has one more filter, **My collection** (Owned, More than one copy, Absent). It works like the others:
-on the left, as a row or column in Dice, as a chip on Browse's rows with an All / Owned / Absent switch, and in links (`#browse?f.own=absent&f.plat=gba`;
-a link carries the filter, never the collection). The **My collection** tab shows, per console, how many of the catalogue's titles you own
-(a title is a game with its regions, revisions and discs, the grouping Browse uses; you own it when you have any of them), prints the query
-its entry counts follow, and lists the absent games of a console in a stated order: number of RetroAchievements achievements, then number of
-sources, then name. That order means "widely known first". It is not a rating; the catalogue has no review scores, and the page says so.
-The list is titles and facts. It has no file names or addresses, cannot be exported, and its rows open nothing.
+With an inventory loaded the explorer has one more filter, **My collection**: Owned and More than one copy are about the entry itself;
+Title owned and Absent are about its title (a game with its regions, revisions and discs, the grouping Browse uses): Title owned when you
+have any edition of it, Absent when you have none. It works like the others: on the left, as a row or column in Dice, as a chip on Browse's
+rows with an All / Owned / Absent switch, and in links (`#browse?f.own=absent&f.plat=gba`; a link carries the filter, never the collection).
+The **My collection** tab shows, per console, how many of the catalogue's titles you own, prints the query its entry counts follow, and
+lists the absent games of a console in a stated order: number of RetroAchievements achievements, then number of sources, then name. A
+coverage bar's Owned or Absent part opens Browse on exactly the titles it counts. The order means "widely known first". It is not a rating;
+the catalogue has no review scores, and the page says so. The list is titles and facts. It has no file names or addresses, cannot be
+exported, and its rows open nothing.
+
+**While the My collection filter is on** (any value, included or excluded), the slice is chosen by what your card holds or lacks, so the
+page does not turn it into a way to fetch files: an entry card shows no file names, hosts, packs, file numbers, raw rows or SQL for its
+links, and does not ask the server for them; Browse's links table drops its pack and file-number columns; Copy and CSV are not offered.
+The SQL button still prints the rest of the slice, with `1 = 1 /* ... no SQL equivalent */` where the filter stands. Clear the filter and
+all of that is back as it was.
 
 **Where your collection lives.** The inventory is read where you keep it; one loaded from the page is copied to `collection/`, which git
 ignores, and "Forget this collection" removes that copy. The server matches it in memory at start and the page holds the answer in memory.
@@ -222,19 +237,28 @@ python3 tests/test_hosted.py --base ../a-checkout-of-main
 
 `test_inventory.py` has a case for each matching rule (a serial, a link's name, a bare title, a folded name, a name that fits two
 entries, a serial two entries share, the same entry twice, the right name in the wrong console's folder, an unknown folder, an empty
-card), matches the whole invented card a second way by walking every entry, checks that each kind of malformed file is refused with its
-reason, runs the scanner over a folder tree and compares the CRC32 it reads from a zip's directory with one computed from the bytes, and
-drives the server's three calls over HTTP: what is kept and where, what "forget" removes, and that no answer holds a URL, a file name, a
-torrent path, a magnet or an infohash from the catalogue (in the invented catalogue each of those carries one marker word).
+card, two spellings of one accented name, a name with a dot that is not an extension, a shared serial an exact name settles), matches the
+whole invented card a second way by walking every entry with the rules as written here, checks that each kind of malformed file is refused
+with its reason (sizes in other scripts' digits, a lone surrogate, line separators inside a name), runs the scanner over a folder tree and
+compares the CRC32 it reads from a zip's directory with one computed from the bytes, and drives the server's three calls over HTTP: what is
+kept and where, what "forget" removes, that a body is measured before it is read, that two loads at once keep one whole file, that a POST
+from another host, without the header, or from another origin is refused and no answer grants CORS, that the server has no call that
+answers with links for the collection, and that no answer holds a URL, a file name, a torrent path, a magnet or an infohash from the
+catalogue (in the invented catalogue each of those carries one marker word).
 `mine.test.js` loads the matched card into the database as a table, so each number has two answers to agree with: one from walking the
 entries and one from SQL. It checks that without an inventory the engine has exactly the filters it had; then, over random slices that
 combine the new filter with the others, the visible entries and links, the filter's own counts, cross-tab cells and the fast paths;
 the coverage table's entry columns against the query the view prints and its title columns against titles regrouped from the raw
 titles; the absent list against its stated rules; the filter's round trip through a link; and that nothing the new view, chips and switch
-draw contains a download locator, an address, a link, or an action that opens or exports anything.
+draw contains a download locator, an address, a link, or an action that opens or exports anything. It also checks that each coverage
+bar's count is the number of rows its click shows, and that with the filter set in any way, on entries or links, an entry card (opened,
+stepped with J and K, or reached from a link) asks the server for nothing and draws no locator, pack, file number or raw row, while Copy,
+CSV and `exportRows` give nothing; with the filter off the same card and exports are as before.
 `test_hosted.py` builds the site from the invented catalogue and searches every published file (compressed ones unpacked) for any mark of
-the feature, checks that no script that builds the site reads an inventory, and, given a checkout of main, that the data files are
-byte-identical to main's for the same catalogue.
+the feature, checks that no script that builds the site reads an inventory, and, given a checkout of main, that the data files, the
+reference overlay (built offline from invented libretro records), the Spanish dictionary and the link-free SQL copy are byte-identical to
+main's for the same catalogue. `index.html` and the service worker do change (the shared scripts carry the hook lists), so an installed copy
+of the site offers one "Reload" after this change; sql.js and its worker are not built by that test.
 
 The real-catalogue reference audit (`python3 tests/test_reference.py data/reference/<commit> dist/dataset.snapshot.json.gz
 dist/art.snapshot.json.gz dist/names.snapshot.json.gz`) checks field ranges, genre vocabulary, independent name/serial agreement and

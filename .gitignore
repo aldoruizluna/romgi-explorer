@@ -14,3 +14,5 @@ site/
 data/reference/
 # one person's card: inventories and anything derived from them stay on their machine
 collection/
+# ... and an inventory written at the top of the checkout by mistake (inventory.py scan refuses that, but a copy can land there)
+/inventory*.tsv

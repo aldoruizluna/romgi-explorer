@@ -119,10 +119,10 @@ assert.deepStrictEqual(JSON.parse(JSON.stringify(api.Url.pending)), { q: 'mario'
 assert.ok(api.Url.encode().includes('q=mario') && api.Url.encode().includes('c=some-slug'), 'the address lost the query or the card while they waited');
 ok('a query and a card in a link wait for the titles, and the address keeps them meanwhile');
 
-// ---- the collection filter: its three words, and a link that names it when no collection is loaded
+// ---- the collection filter: its four words, and a link that names it when no collection is loaded
 App.D = D; api.Url.pending = null;
-assert.deepStrictEqual([0, 1, 2].map(v => S.byId.own.tok(v)), ['owned', 'copies', 'absent']);
-S.state = { grain: 'entries', q: '', f: { own: { inc: new Set([2]), exc: new Set([1]), mode: 'any' } } }; S.changed();
+assert.deepStrictEqual([0, 1, 2, 3].map(v => S.byId.own.tok(v)), ['owned', 'copies', 'title', 'absent']);
+S.state = { grain: 'entries', q: '', f: { own: { inc: new Set([3]), exc: new Set([1]), mode: 'any' } } }; S.changed();
 App.ui = JSON.parse(JSON.stringify(api.DEFAULT_UI)); App.ui.view = 'browse';
 assert.strictEqual(api.Url.encode(), 'browse?f.own=absent&x.own=copies');
 api.detachOwned(D);
@@ -131,5 +131,5 @@ App.S = bare;
 assert.ok(!bare.byId.own, 'the collection filter is there although no collection is attached');
 assert.strictEqual(api.Url.apply(api.Url.parse('#browse?f.own=absent&x.own=copies&f.src=minerva')), 1, 'a link that names the collection filter should count as one part that is not here');
 assert.deepStrictEqual(Object.keys(bare.state.f), ['src']);
-ok('the collection filter reads f.own=owned, copies, absent; with no collection loaded it is not a filter and a link that names it is skipped and counted');
+ok('the collection filter reads f.own=owned, copies, title, absent; with no collection loaded it is not a filter and a link that names it is skipped and counted');
 console.log('ALL PASS');
