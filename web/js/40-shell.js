@@ -132,8 +132,10 @@ const App = {
     let html = `<div class="rail-head"><h2>${__('Slice')}</h2><span class="unit" id="unit"></span><button class="btn sm ghost" data-act="reset" id="rail-reset">${icon('reset', 13)}${__('Reset')}</button></div>
       <div class="rail-note">${__('Click to include. Alt-click to exclude. Every count follows the other filters.')}</div>`;
     for (const g of GROUPS) {
+      const fs = this.S.facets.filter(x => x.group === g.id);
+      if (!fs.length) continue;                         // a group whose filters are not there today has no heading either
       html += `<div class="rail-group eyebrow">${esc(__(g.label))}</div>`;
-      for (const f of this.S.facets.filter(x => x.group === g.id)) html += this.facetShell(f);
+      for (const f of fs) html += this.facetShell(f);
     }
     $('#rail').innerHTML = html;
   },
@@ -178,7 +180,7 @@ const App = {
     }
     let order = Array.from({ length: size }, (_, i) => i);
     if (f.skip0) order = order.filter(v => v !== 0 && base[v] > 0);
-    if (!['reg', 'sz', 'nl', 'ra', 'art', 'ser', 'grp', 'deliv', 'coll'].includes(f.id)) order.sort((a, b) => base[b] - base[a] || a - b);
+    if (!f.natural && !['reg', 'sz', 'nl', 'ra', 'art', 'ser', 'grp', 'deliv', 'coll'].includes(f.id)) order.sort((a, b) => base[b] - base[a] || a - b);
     const find = (this.ui.find[f.id] || '').toLowerCase();
     let list = order;
     if (find) list = order.filter(v => this.facetName(f, v).toLowerCase().includes(find) || (f.code && f.code(v).toLowerCase().includes(find)));
@@ -307,7 +309,7 @@ const App = {
         <dt>${k('Alt', __('Click'))}</dt><dd>${__('Exclude a value instead.')}</dd>
         <dt>${k('/')}</dt><dd>${__('Search titles. Use -word to exclude and "quotes" for a phrase.')}</dd>
         <dt>${k('R')}</dt><dd>${__('Roll the dice: open a random entry from the current slice.')}</dd>
-        <dt>${k('g', 'o')} ${k('d')} ${k('b')} ${k('s')} ${k('m')} ${k('q')} ${k('l')}${TABS.some(t => t.key === 'i') ? ' ' + k('i') : ''}</dt><dd>${esc(__('Go to {tabs}.', { tabs: TABS.map(t => __(t.label)).join(', ') }))}</dd>
+        <dt>${k('g', TABS[0].key)} ${TABS.slice(1).map(t => k(t.key)).join(' ')}</dt><dd>${esc(__('Go to {tabs}.', { tabs: TABS.map(t => __(t.label)).join(', ') }))}</dd>
         <dt>${k('T')}</dt><dd>${__('Switch between dark and light.')}</dd>
         <dt>${k('Esc')}</dt><dd>${__('Close the entry drawer or this panel.')}</dd>
       </dl>
@@ -395,6 +397,7 @@ async function boot() {
     const raw = await loadDataset(t => Loader.phase(t));
     Loader.phase(__('Indexing titles and links')); await sleep(20);
     App.D = await runSliced(prepareSteps(raw));
+    for (const start of Hooks.start) await start();
     Loader.phase(__('Counting every facet')); await sleep(20);
     App.S = new Slicer(App.D, { defer: true });
     await runSliced(App.S.baseSteps());

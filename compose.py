@@ -38,9 +38,14 @@ STANDALONE_HEAD = (
 )
 
 
-def read_parts():
-    css = "\n".join(p.read_text(encoding="utf-8") for p in sorted((WEB / "css").glob("*.css")))
-    js = "\n".join(p.read_text(encoding="utf-8") for p in sorted((WEB / "js").glob("*.js")))
+def is_local(p: Path) -> bool:
+    """A file named *.local.css, *.local.js: a part of the page only the local explorer (serve.py) has. Nothing bundle.py builds carries it."""
+    return p.suffixes[-2:-1] == [".local"]
+
+
+def read_parts(local: bool = False):
+    css = "\n".join(p.read_text(encoding="utf-8") for p in sorted((WEB / "css").glob("*.css")) if local or not is_local(p))
+    js = "\n".join(p.read_text(encoding="utf-8") for p in sorted((WEB / "js").glob("*.js")) if local or not is_local(p))
     return (WEB / "index.html").read_text(encoding="utf-8"), css, js
 
 
@@ -72,12 +77,15 @@ def compose(mode: str, data_b64: str = "", standalone: bool = False, pages: bool
             reference_url: str = "", reference_key: str = "") -> str:
     """mode: 'local' (talks to serve.py) or 'snapshot' (dataset embedded, or fetched from data_url).
     Fragment form is what the Artifact tool wants; pages=True adds noindex, serves the fonts from the site and makes it installable."""
-    tpl, css, js = read_parts()
+    local = mode == "local"
+    tpl, css, js = read_parts(local)
     js = js.replace("</script", "<\\/script")
     lang_urls = lang_urls or {}
     boot = (WEB / "lang" / "boot.js").read_text(encoding="utf-8").replace("/*@LANGURL@*/", html.escape(lang_urls.get("es", ""), quote=True))
     # one file per language on the hosted site (fetched only by the people who need it); inline everywhere else, where there is nothing to fetch
-    dictionary = "" if lang_urls else "<script>\n" + (WEB / "lang" / "es.js").read_text(encoding="utf-8").replace("</script", "<\\/script") + "</script>\n"
+    # (the local explorer's own messages are a second file, es.local.js, that only it gets)
+    langs = [p for p in sorted((WEB / "lang").glob("es*.js")) if local or not is_local(p)]
+    dictionary = "" if lang_urls else "<script>\n" + "\n".join(p.read_text(encoding="utf-8") for p in langs).replace("</script", "<\\/script") + "</script>\n"
     out = (tpl.replace("<!--@FONTS@-->", self_hosted_fonts() if pages else GOOGLE_FONTS)
            .replace("/*@CSS@*/", css).replace("/*@MODE@*/", mode).replace("/*@DATAURL@*/", html.escape(data_url, quote=True)).replace("/*@ARTURL@*/", html.escape(art_url, quote=True))
            .replace("/*@DATABYTES@*/0", str(int(data_bytes))).replace("/*@DETAILURL@*/", html.escape(detail_url, quote=True))

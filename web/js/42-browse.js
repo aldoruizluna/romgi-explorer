@@ -35,7 +35,7 @@ function entryCells(i) {
   const flags = D.flagLabels(i);
   const src = D.comboSources(E.smask[i]).map(s => `<i class="sd" style="--c:${D.srcVar(s)}" data-tip="${esc(D.dims.sources[s].short)}"></i>`).join('');
   return {
-    title: `<span class="title" data-tip="${esc(fixed ? __('Stored as: {title}', { title: E.title[i] }) : JSON.stringify(E.title[i]))}">${esc(D.titleShown(i))}</span>${fixed ? `<span class="tg warn" data-tip="${esc(__('The stored title is scrambled. Showing the repaired text.'))}">${__('repaired')}</span>` : ''}${editionsChip(i)}`,
+    title: `<span class="title" data-tip="${esc(fixed ? __('Stored as: {title}', { title: E.title[i] }) : JSON.stringify(E.title[i]))}">${esc(D.titleShown(i))}</span>${fixed ? `<span class="tg warn" data-tip="${esc(__('The stored title is scrambled. Showing the repaired text.'))}">${__('repaired')}</span>` : ''}${editionsChip(i)}${Hooks.chips.map(chip => chip(i)).join('')}`,
     platform: `<span class="cp">${esc(D.platformOf(i).code)}</span>`,
     region: regChips(D.regIds(i)),
     flags: flagTags(flags.filter(f => f.id !== 'moji')),
@@ -64,7 +64,7 @@ function linkCells(l) {
 function galCardHTML(i) {
   const D = App.D, p = D.platformOf(i), url = D.caps.art ? D.artUrl(i) : null;
   return `<button class="gcard" data-act="open" data-i="${i}"><span class="art">${url ? `<img data-src="${esc(url)}" decoding="async" fetchpriority="low" referrerpolicy="no-referrer" alt="">` : ''}<span class="ph">${esc(p.code)}<small>${esc(D.regIds(i).map(r => REG_CODE[r]).join(' '))}</small></span></span>
-    <span class="meta"><span class="t">${esc(D.titleShown(i))}</span><span class="s">${esc(p.code)} · ${esc(D.regIds(i).map(r => REG_CODE[r]).join(' ') || __('no region'))}${editionsChip(i)}</span><span class="row">${D.comboSources(D.E.smask[i]).map(s => `<i class="sd" style="--c:${D.srcVar(s)}"></i>`).join('')}${D.E.ran[i] ? `<span class="ra">${icon('trophy', 12)}${D.E.ran[i]}</span>` : ''}</span></span></button>`;
+    <span class="meta"><span class="t">${esc(D.titleShown(i))}</span><span class="s">${esc(p.code)} · ${esc(D.regIds(i).map(r => REG_CODE[r]).join(' ') || __('no region'))}${editionsChip(i)}${Hooks.chips.map(chip => chip(i)).join('')}</span><span class="row">${D.comboSources(D.E.smask[i]).map(s => `<i class="sd" style="--c:${D.srcVar(s)}"></i>`).join('')}${D.E.ran[i] ? `<span class="ra">${icon('trophy', 12)}${D.E.ran[i]}</span>` : ''}</span></span></button>`;
 }
 /** A cover starts downloading only when its card is within reach of the screen, a little sooner than the browser's own lazy loading,
  *  so a phone does not fetch a shelf it has not scrolled to. */
@@ -142,9 +142,10 @@ const detailLoadingHTML = () => {
 App.views.browse = {
   render(root) {
     if (!App.D.detailReady) { root.innerHTML = detailLoadingHTML(); return; }
-    const { S, D } = App, g = S.state.grain, b = App.ui.browse;
+    const { S, D } = App, g = S.state.grain, b = App.ui.browse, why = withheld(S);
     const minOf = c => parseInt((c.w.match(/\d+/) || [100])[0], 10) || 100;
-    let cols = [...(g === 'entries' ? ENTRY_COLS : LINK_COLS)];
+    // a pack and a file's number in it say where that file is; for a slice withheld() names, the rows do not carry them
+    let cols = (g === 'entries' ? ENTRY_COLS : LINK_COLS).filter(c => !why || (c.k !== 'pack' && c.k !== 'idx'));
     const sortKey = cols.some(c => c.sort === b.sortKey) ? b.sortKey : 'title';
     const pri = c => (c.sort === sortKey ? 100 : c.pri);          // the column you sort by always stays visible
     const room = Math.max(320, root.clientWidth - 32);
@@ -164,10 +165,11 @@ App.views.browse = {
         ${b.mode === 'gallery' ? `<label class="chk"><input type="checkbox" id="gal-art"${b.artOnly !== false ? ' checked' : ''}><span>${__('Box art only')}</span></label>
           <select id="gal-sort" aria-label="${esc(__('Sort the gallery'))}">${Object.entries(GAL_SORTS).map(([v, [, , l]]) => `<option value="${v}"${(b.galSort || 'ra') === v ? ' selected' : ''}>${esc(__(l))}</option>`).join('')}</select>` : ''}
         ${b.mode === 'table' ? `<div class="seg" role="group" aria-label="${esc(__('Density'))}"><button data-act="bdens" data-m="cozy" aria-pressed="${b.density !== 'compact'}">${__('Cozy')}</button><button data-act="bdens" data-m="compact" aria-pressed="${b.density === 'compact'}">${__('Compact')}</button></div>` : ''}
+        ${Hooks.browseBar.map(part => part()).join('')}
         <span class="muted"><span class="num">${fmtN(ids.length)}</span> ${unitWord}</span>
         <span class="sp"></span>
-        <button class="btn sm" data-act="export" data-m="copy" data-tip="${esc(__('Copy up to 3,000 rows as tab-separated text'))}">${icon('copy', 13)}${__('Copy')}</button>
-        ${canDl ? `<button class="btn sm" data-act="export" data-m="csv" data-tip="${esc(__('Save every row in this slice'))}">${icon('download', 13)}CSV</button>` : ''}
+        ${why ? `<span class="muted">${esc(why)}</span>` : `<button class="btn sm" data-act="export" data-m="copy" data-tip="${esc(__('Copy up to 3,000 rows as tab-separated text'))}">${icon('copy', 13)}${__('Copy')}</button>
+        ${canDl ? `<button class="btn sm" data-act="export" data-m="csv" data-tip="${esc(__('Save every row in this slice'))}">${icon('download', 13)}CSV</button>` : ''}`}
       </div>
       ${b.mode === 'table'
     ? (ids.length ? `<div class="vt-scroll" id="vt-scroll" style="--cols:${cols.map(c => c.w).join(' ')};--minw:${minw}px;--rh:${VT.rh}px"><div class="vt-head">${head}</div><div class="vt-body" style="height:${ids.length * VT.rh}px"></div></div>`
@@ -211,6 +213,8 @@ Object.assign(App.handlers, {
   dstep(el) { Drawer.step(+el.dataset.d); },
   detailretry() { loadDetail(); App.renderView(); },
   export(el) {
+    const why = withheld();
+    if (why) return toast(why);                        // the buttons are not drawn then; a stale one, or a call from elsewhere, gets this
     const { S } = App, b = App.ui.browse, g = S.state.grain, key = (g === 'entries' ? ENTRY_COLS : LINK_COLS).some(c => c.sort === b.sortKey) ? b.sortKey : 'title';
     if (el.dataset.m === 'csv') { downloadText(`romgi-${g}-${App.D.meta.version}.csv`, S.exportRows(g, key, b.dir, 1e6, ',')); toast(__('CSV saved')); }
     else copyText(S.exportRows(g, key, b.dir, 3000, '\t'), __('Copied the first 3,000 rows as tab-separated text'));
@@ -239,7 +243,8 @@ const Drawer = {
     if (Url.pushedCard) { Url.pushedCard = false; try { history.back(); return; } catch { /* fall through */ } }     // undo the entry opening the card made
     Url.sync(false);
   },
-  refresh() { /* the card does not depend on the slice */ },
+  /** The card does not depend on the slice, except for whether it may show file details (withheld()): when that changes, draw it again. */
+  refresh() { if (App.sel != null && !!withheld() !== !!this.withheld) this.render(); },
   /** Ask for the pictures when the card opens, never before; each appears where it arrives and the section only once there is one. */
   loadPics(i) {
     for (const fig of $$('#drawer figure[data-pic]')) {
@@ -259,7 +264,7 @@ const Drawer = {
     this.open(ids[k]);
   },
   async detail(i) {
-    if (!App.D.caps.sql) return null;
+    if (!App.D.caps.sql || withheld()) return null;          // the card asks the server for an entry's files only when they may be shown
     const slug = App.D.slugOf(i);
     if (this.cache.has(slug)) return this.cache.get(slug);
     try {
@@ -268,6 +273,7 @@ const Drawer = {
     } catch { return null; }
   },
   render() {
+    const why = this.withheld = withheld();
     const i = App.sel, { D } = App, E = D.E, L = D.L, p = D.platformOf(i), slug = D.slugOf(i), fixed = D.fixTitle(i);
     const flags = D.flagLabels(i), regs = D.regIds(i), g = D.groupOf(i), [a, z] = D.entryLinks(i);
     const url = D.caps.art ? D.artUrl(i) : null;
@@ -279,7 +285,7 @@ const Drawer = {
     const lk = links.map(l => {
       const pk = L.pack[l], s = L.src[l];
       return `<div class="lk-row" data-l="${l}"><span>${D.srcDot(s)}</span><div class="main"><div class="l1"><b>${esc(D.dims.sources[s].short)}</b><span class="cp">${esc(D.dims.typeNames[L.type[l]])}</span><span class="cp">${esc(D.dims.formats[L.fmt[l]] || __('blank'))}</span></div>
-        <div class="l2">${pk >= 0 ? esc(L.tidx[l] >= 0 ? __('torrent pack: {pack}, file #{n}', { pack: D.dims.packs[pk].label, n: String(L.tidx[l]) }) : __('torrent pack: {pack}', { pack: D.dims.packs[pk].label })) : __('direct download')}</div><div class="l2 more"></div></div>
+        ${why ? '' : `<div class="l2">${pk >= 0 ? esc(L.tidx[l] >= 0 ? __('torrent pack: {pack}, file #{n}', { pack: D.dims.packs[pk].label, n: String(L.tidx[l]) }) : __('torrent pack: {pack}', { pack: D.dims.packs[pk].label })) : __('direct download')}</div><div class="l2 more"></div>`}</div>
         <div class="sz">${sizeText(L.size[l], L.sb[l] === 6)}</div></div>`;
     }).join('');
     const sqlEntry = `SELECT * FROM entries WHERE slug = ${sq(slug)};\n\nSELECT source_id, type, format, filename, size, torrent_infohash\nFROM links WHERE entry = ${sq(slug)};`;
@@ -309,16 +315,17 @@ const Drawer = {
         ${referenceFacts(i)}
         ${pics.length ? `<section class="pics" hidden><h3 class="sec-h">${icon('image', 14)}${__('Pictures')}</h3><div class="pic-row">${pics.map(p => `<figure hidden data-pic="${esc(p.url)}"><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><img alt="${esc(__('{label}: {title}', { label: __(p.label), title: D.titleShown(i) }))}" referrerpolicy="no-referrer" decoding="async"></a><figcaption>${esc(__(p.label))}</figcaption></figure>`).join('')}</div></section>` : ''}
         <section><h3 class="sec-h">${icon('link', 14)}${__('Links')}<span class="eyebrow">${esc(__('{n} in the catalogue', { n: links.length }))}</span></h3><div class="lk">${lk}</div>
-          ${D.caps.sql ? '' : `<div class="notice info" style="margin-top:10px">${icon('info', 16)}<div>${__('File names, URLs and raw rows appear when the explorer runs locally against the database.')}</div></div>`}</section>
+          ${D.caps.sql && !why ? '' : `<div class="notice info" style="margin-top:10px">${icon('info', 16)}<div>${why ? `<b>${esc(why)}</b> ` : ''}${__('File names, URLs and raw rows appear when the explorer runs locally against the database.')}</div></div>`}</section>
         ${g ? `<section><h3 class="sec-h">${icon('disc', 14)}${__('Disc set')}<span class="eyebrow">${esc(g.title)}</span></h3><div class="sib">${g.members.map(([j, lab]) => `<button class="${j === i ? 'cur' : ''}" data-act="open" data-i="${j}">${esc(lab)}</button>`).join('')}</div></section>` : ''}
         ${eds.length ? `<section><h3 class="sec-h">${icon('layers', 14)}${__('Other editions')}<span class="eyebrow">${eds.length}</span></h3><div class="eds">${eds.map(j => `<button class="ed" data-act="open" data-i="${j}">${regChips(D.regIds(j))}<span class="ed-t">${esc(edLabel(j))}</span><span class="ed-s">${D.comboSources(E.smask[j]).map(s => `<i class="sd" style="--c:${D.srcVar(s)}"></i>`).join('')}</span><span class="num ed-z">${E.sumSize[j] ? fmtBytes(E.sumSize[j]) : '·'}</span></button>`).join('')}</div></section>` : ''}
-        <section><h3 class="sec-h">${icon('code', 14)}${__('This entry in SQL')}</h3><div class="codebox"><pre>${hiSQL(sqlEntry)}</pre><div class="copy"><button class="btn sm" data-act="copy" data-text="${esc(sqlEntry)}">${icon('copy', 13)}${__('Copy')}</button></div></div></section>
-        <section class="raw" hidden><h3 class="sec-h">${icon('db', 14)}${__('Raw rows')}</h3><div class="codebox"><pre></pre></div></section>
+        ${why ? '' : `<section><h3 class="sec-h">${icon('code', 14)}${__('This entry in SQL')}</h3><div class="codebox"><pre>${hiSQL(sqlEntry)}</pre><div class="copy"><button class="btn sm" data-act="copy" data-text="${esc(sqlEntry)}">${icon('copy', 13)}${__('Copy')}</button></div></div></section>
+        <section class="raw" hidden><h3 class="sec-h">${icon('db', 14)}${__('Raw rows')}</h3><div class="codebox"><pre></pre></div></section>`}
       </div>`;
     this.loadPics(i);
     const img = $('.dr-art img'); if (img) { img.addEventListener('error', () => { img.remove(); $('.dr-art .ph').hidden = false; }); }
+    if (why) return;                                   // no request for this entry's files at all
     this.detail(i).then(d => {
-      if (!d || App.sel !== i) return;
+      if (!d || App.sel !== i || withheld()) return;
       const rows = $$('#drawer .lk-row');
       d.links.forEach((r, k) => { const row = rows[k]; if (row) $('.more', row).innerHTML = `${esc(r.filename || '')}<br><span class="muted">${esc(r.host || '')}${r.requires_auth ? __(' · login required') : ''}</span>`; });
       const raw = $('#drawer .raw'); raw.hidden = false; $('pre', raw).textContent = JSON.stringify({ entry: d.entry, regions: d.regions, links: d.links }, null, 2);
