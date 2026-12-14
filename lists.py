@@ -25,7 +25,7 @@ explorer shows it as the List view. The format:
 
 Matching works on titles only, inside the group's platforms. A title is "exact" when its normalised form (accents, case, punctuation,
 small words and bracketed variants set aside) equals a catalogue title's; "close" when one of the readings in match_row finds one game
-that is not a beta, hack or bootleg (a "Disney's" prefix, spacing, how long vowels are romanized, or a subtitle the catalogue adds, shares, spells out or leaves out), with the reading
+that is not a beta, hack or bootleg (another of the game's names, its parts in another order, a maker's name in front, spacing, how long vowels are romanized, or a subtitle the catalogue adds, shares, spells out or leaves out), with the reading
 named in "why" and the matched title always shown so it can be judged; "none" when no reading finds one; "no-platform" when the group
 names no catalogue platform. Opened read-only.
 """
@@ -79,7 +79,10 @@ def subtitles(title: str) -> set:
     return {n for n in (norm(p) for p in parts(title)[1:]) if n}
 
 
-BRAND = re.compile(r"^\s*Disney(?:'|’)?s\s+", re.I)   # "Disney's Aladdin": the catalogue usually files it as "Aladdin", and the reverse
+# A maker's name in front of the title ("Disney's Aladdin", "David Crane's Pitfall II"): one side often files the game without it.
+# A named list, not any possessive, so "Yoshi's Island" keeps its first word.
+MAKERS = ("Disney", "Walt Disney", "David Crane", "Tom Clancy", "Sid Meier", "Bram Stoker", "Mary Shelley", "Clive Barker", "Jim Henson")
+BRAND = re.compile(r"^\s*(?:%s)(?:'|’)?s\s+" % "|".join(re.escape(m) for m in MAKERS), re.I)
 
 
 def romaji(key: str) -> str:
@@ -137,17 +140,15 @@ def url_or_none(u):
     return u if isinstance(u, str) and LOOPBACK_URL.match(u) else None
 
 
-def catalogue_index(con, platforms):
-    """The catalogue titles on the given platforms, keyed the ways match_row reads them."""
-    q = ",".join("?" * len(platforms))
-    rows = con.execute(f"""SELECT e.slug, e.title, e.platform, COALESCE(e.ra_num_achievements, 0), GROUP_CONCAT(re.region)
-                           FROM entries e LEFT JOIN regions_entries re ON re.entry = e.slug
-                           WHERE e.platform IN ({q}) GROUP BY e.slug""", platforms).fetchall()
+def index_titles(cands) -> dict:
+    """Candidates ({slug, title, platform, ra, regions}) keyed the ways match_row reads them."""
     idx = {"key": defaultdict(list), "head": defaultdict(list), "squash": defaultdict(list), "bare": defaultdict(list), "roma": defaultdict(list),
-           "names": set()}
-    for slug, title, plat, ra, regs in rows:
-        c = {"slug": slug, "title": title, "platform": plat, "ra": ra, "regions": sorted((regs or "").split(",")) if regs else []}
+           "alt": defaultdict(list), "order": defaultdict(list), "names": set()}
+    for c in cands:
+        title = c["title"]
         k = norm(title)
+        if not k:
+            continue
         idx["key"][k].append(c)
         idx["squash"][k.replace(" ", "")].append(c)
         idx["roma"][romaji(k)].append(c)
@@ -155,9 +156,26 @@ def catalogue_index(con, platforms):
             idx["bare"][norm(BRAND.sub("", title))].append(c)
         for p in set(prefixes(title)):
             idx["head"][p].append(c)
+        if re.search(r"\s/\s", title):                  # 'Moero Justice Gakuen / Project Justice': each name of the game
+            for alt in re.split(r"\s+/\s+", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", title)):
+                if norm(alt):
+                    idx["alt"][norm(alt)].append(c)
+        ps = [norm(p) for p in parts(title)]
+        if len(ps) > 1:
+            idx["order"][frozenset(ps)].append(c)     # 'SNK vs. Capcom - SVC Chaos' and 'SVC Chaos: SNK vs. Capcom'
         if not LESSER.search(title):
             idx["names"].add(k)                          # the catalogue's own names, for telling a real subtitle from a hack's
     return idx
+
+
+def catalogue_index(con, platforms):
+    """The catalogue titles on the given platforms, keyed the ways match_row reads them."""
+    q = ",".join("?" * len(platforms))
+    rows = con.execute(f"""SELECT e.slug, e.title, e.platform, COALESCE(e.ra_num_achievements, 0), GROUP_CONCAT(re.region)
+                           FROM entries e LEFT JOIN regions_entries re ON re.entry = e.slug
+                           WHERE e.platform IN ({q}) GROUP BY e.slug""", platforms).fetchall()
+    return index_titles({"slug": slug, "title": title, "platform": plat, "ra": ra,
+                         "regions": sorted((regs or "").split(",")) if regs else []} for slug, title, plat, ra, regs in rows)
 
 
 def best(cands, platforms):
@@ -169,13 +187,16 @@ def best(cands, platforms):
     return sorted(cands, key=rank)
 
 
-WHY = ("prefix", "spacing", "romanization", "subtitle-added", "subtitle-shared", "subtitle-shorter", "subtitle-dropped", "bundle")
+WHY = ("alt-name", "order", "prefix", "spacing", "romanization", "subtitle-added", "subtitle-shared", "subtitle-shorter", "subtitle-dropped", "bundle")
 
 
 def match_row(title, idx):
     """Returns (kind, candidates, why). exact: the same normalised title. close: one of the readings below finds one game that is not a
     beta, hack or bootleg, and why names the reading:
-      prefix            one side adds "Disney's" ('Disney's Star Pilot' / 'Star Pilot', or the reverse); the rest may match by any reading
+      alt-name          the catalogue gives the game several names split by " / ", and one is this title
+      order             the same parts in another order ('Ace Wing: Star Pilot' / 'Star Pilot - Ace Wing')
+      prefix            one side adds a maker's name, "Disney's" or another in MAKERS ('Disney's Star Pilot' / 'Star Pilot', or the
+                        reverse); the rest may match by any reading
       spacing           the names differ only in spaces ('Skyrider' / 'Sky Rider')
       romanization      the names differ only in how long Japanese vowels are written ('Boken' / 'Bouken', 'Shoujo' / 'Shojo')
       subtitle-added    the catalogue adds a subtitle ('Moon Quest' / 'Moon Quest - The Lost Tower'); when the catalogue holds the game
@@ -194,6 +215,14 @@ def match_row(title, idx):
         g = good(cands)
         return ("close", g, why) if g and one(g) else None
 
+    hit = found(idx["alt"].get(k, []), "alt-name")
+    if hit:
+        return hit
+    ps = [norm(p) for p in parts(title)]
+    if len(ps) > 1:
+        hit = found(idx["order"].get(frozenset(ps), []), "order")
+        if hit:
+            return hit
     if BRAND.match(title) and BRAND.sub("", title).strip():
         kind, cands, _ = match_row(BRAND.sub("", title), idx)
         hit = found(cands, "prefix") if kind != "none" else None

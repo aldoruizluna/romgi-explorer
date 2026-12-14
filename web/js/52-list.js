@@ -52,7 +52,9 @@ const MATCH_ORDER = ['exact', 'close', 'none', 'no-platform'];
 /** Why a close match was taken (lists.py names the reading); each ends by asking for a check. */
 const WHY = {
   '': N_('Matched by a looser reading of the title: check that it is the same game.'),
-  prefix: N_('One of the names starts with “Disney’s” and the other does not. Check that it is the same game.'),
+  'alt-name': N_('The catalogue gives this game several names, and this is one of them. Check that it is the same game.'),
+  order: N_('The same title with its parts in another order. Check that it is the same game.'),
+  prefix: N_('One of the names starts with its maker’s name (“Disney’s”, “David Crane’s”) and the other does not. Check that it is the same game.'),
   spacing: N_('The names differ only in their spacing. Check that it is the same game.'),
   romanization: N_('The names differ only in how long Japanese vowels are written (ou, uu or o). Check that it is the same game.'),
   'subtitle-added': N_('The catalogue adds a subtitle to this title. Check that it is the same game.'),

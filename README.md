@@ -37,14 +37,14 @@ and curl send to this machine without an `/etc/hosts` entry.
 backlog, a top 50, what is on a card), grouped by platform, each title shown with its status in your list and the catalogue entry it
 matches. Click a row to open that entry's card; J and K step through the list. A title matches **exactly** when the two names differ
 only by case, accents, punctuation, small words or a variant in brackets, and **close** when a looser reading finds one game: one name
-adds "Disney's", the names differ only in spacing or in how long Japanese vowels are romanized ("Bouken" / "Boken"), or the
-catalogue adds a subtitle, holds the game under several subtitles that share one, spells the subtitle out in full, or leaves it out
-while other games of the series carry it (so a hack's borrowed subtitle does not count), or a "/" bundle names its first game. Betas,
-hacks and bootlegs are never a close match. A close match says which reading found it when you point at its chip, and a title with no
-match gets a Search button instead. The list file stays on your machine and is matched again whenever it changes; the hosted site never
-shows the tab. The format is described at the top of [lists.py](lists.py), and `python3 lists.py --db … --list …` prints the match
-without the page. A link to one row, `#list?lg=<group>&lr=<rank>`, opens its card directly, which is how another local page can point
-into the list.
+adds its maker's name ("Disney's", "David Crane's"), the catalogue gives the game several names split by "/" or puts the same parts in
+another order, the names differ only in spacing or in how long Japanese vowels are romanized ("Bouken" / "Boken"), or the catalogue adds
+a subtitle, holds the game under several subtitles that share one, spells the subtitle out in full, or leaves it out while other games
+of the series carry it (so a hack's borrowed subtitle does not count), or a "/" bundle names its first game. Betas, hacks and bootlegs
+are never a close match. A close match says which reading found it when you point at its chip, and a title with no match gets a Search
+button instead. The list file stays on your machine and is matched again whenever it changes; the hosted site never shows the tab. The
+format is described at the top of [lists.py](lists.py), and `python3 lists.py --db … --list …` prints the match without the page. A link
+to one row, `#list?lg=<group>&lr=<rank>`, opens its card directly, which is how another local page can point into the list.
 
 `folder-browser/` is a separate, dependency-free tool that serves a read-only, searchable view of any folder:
 `./folder-browser/run.sh /path/to/folder` (see [folder-browser/README.md](folder-browser/README.md)).
