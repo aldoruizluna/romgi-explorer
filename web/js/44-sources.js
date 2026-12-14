@@ -78,7 +78,9 @@ App.views.sources = {
 Object.assign(App.handlers, {
   srconly(el) { App.S.applyPreset({ grain: 'entries', avail: [1 << +el.dataset.i] }); store.set('grain', 'entries'); },
   srcinfo(el) {   // from a catalogue card: show the source's own card (who it is, how it delivers, its site), not a file
-    const s = +el.dataset.s; Drawer.close(); App.show('sources');
+    // close the card in place: a plain close steps back through history when the card added an entry, and that late step would undo
+    // the switch to Sources. Showing Sources pushes its own entry, so Back returns to the card.
+    const s = +el.dataset.s; Drawer.close({ quiet: true }); Url.pushedCard = false; Tip.hide(); App.show('sources');
     const card = $(`#view .src-card[data-s="${s}"]`); if (!card) return;
     card.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     card.classList.remove('hl'); void card.offsetWidth; card.classList.add('hl'); card.setAttribute('tabindex', '-1'); card.focus({ preventScroll: true });
