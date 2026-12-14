@@ -46,6 +46,7 @@ function makeFacets(D) {
     pred: v => (v ? "COALESCE(e.rom_id, '') <> ''" : "COALESCE(e.rom_id, '') = ''") });
   F.push({ id: 'grp', label: __('Multi-disc set'), group: 'coverage', level: 'e', kind: 'single', n: 2, col: E.inGrp, name: v => [__('Standalone'), __('Part of a set')][v],
     pred: v => `e.slug ${v ? '' : 'NOT '}IN (SELECT entry FROM entry_group_members)` });
+  for (const make of Hooks.facets) { const f = make(D); if (f) F.push(f); }          // none on the hosted site
   // ---- link level
   const L = D.L;
   F.push({ id: 'src', label: __('Source'), group: 'files', level: 'l', kind: 'single', n: dims.sources.length, col: L.src, open: true, name: srcName, color: v => D.srcVar(v),
@@ -83,7 +84,7 @@ function makeFacets(D) {
     coll: [v => (v < dims.collections.length ? dims.collections[v] : 'none'), t => (t === 'none' ? dims.collections.length : dims.collections.indexOf(t))],
     pack: [v => (v < dims.packs.length ? dims.packs[v].label : 'none'), t => (t === 'none' ? dims.packs.length : find(dims.packs, p => p.label === t))],
   };
-  for (const f of F) { const t = T[f.id]; f.tok = t ? t[0] : (v => String(v)); f.untok = t ? t[1] : (s => (/^\d{1,3}$/.test(s) ? +s : -1)); }
+  for (const f of F) { const t = T[f.id]; f.tok = f.tok || (t ? t[0] : (v => String(v))); f.untok = f.untok || (t ? t[1] : (s => (/^\d{1,3}$/.test(s) ? +s : -1))); }
   return F;
 }
 

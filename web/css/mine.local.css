@@ -1,0 +1,11 @@
+/* my collection (local explorer only; compose.py leaves *.local.css out of everything bundle.py builds) */
+.own-chip { margin-left: 6px; font: 600 10.5px/1 var(--font-mono); color: var(--good); background: color-mix(in srgb, var(--good) 12%, transparent); border: 1px solid color-mix(in srgb, var(--good) 45%, transparent); border-radius: 9px; padding: 2px 6px; white-space: nowrap; }
+.own-chip.other { color: var(--ink-3); background: transparent; border-color: var(--line); }
+.mine-empty { max-width: 760px; }
+.mine-empty p { margin: 0 0 10px; color: var(--ink-2); line-height: 1.5; }
+.mine-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) { .mine-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mine-d { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+.mine-d summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.mine-list { max-height: 320px; overflow: auto; display: grid; gap: 6px; margin-top: 8px; font-size: 12px; }
+.mine-list .mono { overflow-wrap: anywhere; }

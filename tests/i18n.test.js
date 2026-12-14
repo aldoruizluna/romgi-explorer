@@ -11,6 +11,10 @@
  * prepared or shown (flag and size-class labels, region and link-type names, the SQL examples) is read from the dataset. A translation
  * must have the same {names} as its English, the same forms for a plural, and the same tags for a message with markup; it must differ from
  * the English unless the word is a name or a term the Spanish uses as it is. --missing prints what is not translated yet, one per line.
+ *
+ * A source file named *.local.js is a part of the page only the local explorer has (compose.py leaves it out of the hosted site), and its
+ * messages live in web/lang/es.local.js, which the hosted site does not get either. A message the hosted page can show must be in es.js; one
+ * that only a local file uses must be in es.local.js, so that nothing about the local-only features is published, not even their words.
  */
 const fs = require('fs'), path = require('path'), vm = require('vm'), zlib = require('zlib');
 
@@ -65,8 +69,9 @@ for (const f of fs.readdirSync(jsDir).filter(x => x.endsWith('.js')).sort()) {
     const lit = literalAt(src, i);
     if (!lit) { dynamic.push({ f, line, kind, expr: `${kind}(${src.slice(i, src.indexOf(')', i) + 1)}`.slice(0, 70) }); continue; }
     if (lit.bad) { fail(`${f}:${line}: a message must not have \${} in it; use {name}: ${src.slice(i, i + 60)}`); continue; }
-    if (!keys.has(lit.text)) keys.set(lit.text, { kind, where: `${f}:${line}` });
-    else if (kind === '__h' && keys.get(lit.text).kind !== '__h') keys.get(lit.text).kind = '__h';
+    const local = f.endsWith('.local.js');
+    if (!keys.has(lit.text)) keys.set(lit.text, { kind, where: `${f}:${line}`, local });
+    else { const k = keys.get(lit.text); if (kind === '__h') k.kind = '__h'; k.local = k.local && local; }
   }
 }
 // the page's own markup: an element marked data-t names the attributes (or "text") that are translated by their English
@@ -112,9 +117,10 @@ for (const [k, v] of keys) all.set(k, v);
 // words the boot script and the loader write themselves are not in the dictionary
 
 // ---- the dictionary
-const win = {};
-vm.runInNewContext(fs.readFileSync(path.join(root, 'web', 'lang', 'es.js'), 'utf8'), { window: win });
-const es = (win.ROMGI_LANGS || {}).es || {};
+const readDict = file => { const win = {}; vm.runInNewContext(fs.readFileSync(path.join(root, 'web', 'lang', file), 'utf8'), { window: win }); return (win.ROMGI_LANGS || {}).es || {}; };
+const esHosted = readDict('es.js'), esLocal = readDict('es.local.js');
+for (const k of Object.keys(esLocal)) if (k in esHosted) fail(`"${k}": in es.js and in es.local.js; keep it in one`);
+const es = { ...esHosted, ...esLocal };
 
 const names = s => [...s.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join(',');
 const tags = s => [...s.matchAll(/<\/?([a-z0-9]+)/gi)].map(m => m[1].toLowerCase()).sort().join(',');
@@ -126,6 +132,8 @@ for (const [k, v] of all) {
   const t = es[k];
   if (t == null) { missing.push(k); continue; }
   translated++;
+  if (v.local && k in esHosted) fail(`"${k}": only a local-only file uses it (${v.where}), so its translation belongs in es.local.js, not in the dictionary the site publishes`);
+  if (!v.local && k in esLocal) fail(`"${k}": the hosted page shows it (${v.where}), so its translation belongs in es.js`);
   if (typeof t !== 'string' || !t.trim()) { fail(`"${k}": the translation is empty`); continue; }
   if (names(k) !== names(t)) fail(`"${k}": the translation has {${names(t)}}, the English has {${names(k)}}`);
   if (k.split('|').length !== t.split('|').length) fail(`"${k}": the translation has ${t.split('|').length} form(s), the English has ${k.split('|').length}`);

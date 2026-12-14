@@ -59,7 +59,7 @@ App.views.dice = {
   render(root) {
     const { S } = App, p = App.ui.pivot, M = pivotModel(), { X, m } = M;
     const sizeWait = !App.D.detailReady, needsSize = id => id === 'bytes' || id === 'avg';      // exact sizes arrive with the titles
-    const dimOpts = (sel, allowAll) => `${allowAll ? `<option value="all"${sel === 'all' ? ' selected' : ''}>${__('Nothing (one column)')}</option>` : ''}${GROUPS.map(g => `<optgroup label="${esc(__(g.label))}">${S.facets.filter(f => f.group === g.id).map(f => `<option value="${f.id}"${sel === f.id ? ' selected' : ''}>${esc(f.label)}</option>`).join('')}</optgroup>`).join('')}`;
+    const dimOpts = (sel, allowAll) => `${allowAll ? `<option value="all"${sel === 'all' ? ' selected' : ''}>${__('Nothing (one column)')}</option>` : ''}${GROUPS.filter(g => S.facets.some(f => f.group === g.id)).map(g => `<optgroup label="${esc(__(g.label))}">${S.facets.filter(f => f.group === g.id).map(f => `<option value="${f.id}"${sel === f.id ? ' selected' : ''}>${esc(f.label)}</option>`).join('')}</optgroup>`).join('')}`;
     const norm = m.noNorm ? 'none' : p.norm;
     // colour scale
     let maxT = 0;
@@ -79,9 +79,9 @@ App.views.dice = {
     }).join('')}${M.hasCol && p.totals ? `<td class="tot">${esc(norm === 'none' ? m.fmt(X.rowTot[r]) : norm === 'lift' ? '' : norm === 'row' ? '100%' : pct(X.rowTot[r], X.grand, 0))}</td>` : ''}</tr>`).join('');
     const foot = p.totals && M.hasCol ? `<tr class="tot"><th>${__('Total')}</th>${M.cols.map(c => `<td class="tot">${esc(norm === 'none' ? m.fmt(X.colTot[c]) : norm === 'lift' ? '' : norm === 'col' ? '100%' : pct(X.colTot[c], X.grand, 0))}</td>`).join('')}<td class="tot">${esc(norm === 'none' ? m.fmt(X.grand) : '')}</td></tr>` : '';
     const sqlq = S.pivotSql(p.row, p.col === 'all' ? null : p.col, m.id);
-    const multi = ['reg', 'flag'].includes(p.row) || ['reg', 'flag'].includes(p.col);
+    const multi = X.R.kind === 'mask' || X.C.kind === 'mask';
     const notes = [M.hiddenR || M.hiddenC ? __('Showing {rows} of {totalRows} rows and {cols} of {totalCols} columns.', { rows: M.rows.length, totalRows: M.rows.length + M.hiddenR, cols: M.cols.length, totalCols: M.cols.length + M.hiddenC }) : '',
-      multi ? __('Region and flags can hold several values per entry, so an entry counts once in every cell it belongs to and totals can be smaller than the sum of the cells.') : '',
+      multi ? (X.R.multiNote || X.C.multiNote || __('Region and flags can hold several values per entry, so an entry counts once in every cell it belongs to and totals can be smaller than the sum of the cells.')) : '',
       M.waiting ? __('The exact sizes are still arriving, so this shows links.') : '', m.id === 'bytes' || m.id === 'avg' ? __('Suspect sizes are left out.') : ''].filter(Boolean);
     const scale = norm === 'lift'
       ? `<div class="scale"><span>${__('fewer than expected')}</span><span class="ramp" style="background:linear-gradient(90deg,${Color.div(-1).bg},${Color.div(0).bg},${Color.div(1).bg})"></span><span>${__('more')}</span></div>`

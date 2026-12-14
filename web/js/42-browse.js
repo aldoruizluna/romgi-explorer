@@ -35,7 +35,7 @@ function entryCells(i) {
   const flags = D.flagLabels(i);
   const src = D.comboSources(E.smask[i]).map(s => `<i class="sd" style="--c:${D.srcVar(s)}" data-tip="${esc(D.dims.sources[s].short)}"></i>`).join('');
   return {
-    title: `<span class="title" data-tip="${esc(fixed ? __('Stored as: {title}', { title: E.title[i] }) : JSON.stringify(E.title[i]))}">${esc(D.titleShown(i))}</span>${fixed ? `<span class="tg warn" data-tip="${esc(__('The stored title is scrambled. Showing the repaired text.'))}">${__('repaired')}</span>` : ''}${editionsChip(i)}`,
+    title: `<span class="title" data-tip="${esc(fixed ? __('Stored as: {title}', { title: E.title[i] }) : JSON.stringify(E.title[i]))}">${esc(D.titleShown(i))}</span>${fixed ? `<span class="tg warn" data-tip="${esc(__('The stored title is scrambled. Showing the repaired text.'))}">${__('repaired')}</span>` : ''}${editionsChip(i)}${Hooks.chips.map(chip => chip(i)).join('')}`,
     platform: `<span class="cp">${esc(D.platformOf(i).code)}</span>`,
     region: regChips(D.regIds(i)),
     flags: flagTags(flags.filter(f => f.id !== 'moji')),
@@ -64,7 +64,7 @@ function linkCells(l) {
 function galCardHTML(i) {
   const D = App.D, p = D.platformOf(i), url = D.caps.art ? D.artUrl(i) : null;
   return `<button class="gcard" data-act="open" data-i="${i}"><span class="art">${url ? `<img data-src="${esc(url)}" decoding="async" fetchpriority="low" referrerpolicy="no-referrer" alt="">` : ''}<span class="ph">${esc(p.code)}<small>${esc(D.regIds(i).map(r => REG_CODE[r]).join(' '))}</small></span></span>
-    <span class="meta"><span class="t">${esc(D.titleShown(i))}</span><span class="s">${esc(p.code)} · ${esc(D.regIds(i).map(r => REG_CODE[r]).join(' ') || __('no region'))}${editionsChip(i)}</span><span class="row">${D.comboSources(D.E.smask[i]).map(s => `<i class="sd" style="--c:${D.srcVar(s)}"></i>`).join('')}${D.E.ran[i] ? `<span class="ra">${icon('trophy', 12)}${D.E.ran[i]}</span>` : ''}</span></span></button>`;
+    <span class="meta"><span class="t">${esc(D.titleShown(i))}</span><span class="s">${esc(p.code)} · ${esc(D.regIds(i).map(r => REG_CODE[r]).join(' ') || __('no region'))}${editionsChip(i)}${Hooks.chips.map(chip => chip(i)).join('')}</span><span class="row">${D.comboSources(D.E.smask[i]).map(s => `<i class="sd" style="--c:${D.srcVar(s)}"></i>`).join('')}${D.E.ran[i] ? `<span class="ra">${icon('trophy', 12)}${D.E.ran[i]}</span>` : ''}</span></span></button>`;
 }
 /** A cover starts downloading only when its card is within reach of the screen, a little sooner than the browser's own lazy loading,
  *  so a phone does not fetch a shelf it has not scrolled to. */
@@ -164,6 +164,7 @@ App.views.browse = {
         ${b.mode === 'gallery' ? `<label class="chk"><input type="checkbox" id="gal-art"${b.artOnly !== false ? ' checked' : ''}><span>${__('Box art only')}</span></label>
           <select id="gal-sort" aria-label="${esc(__('Sort the gallery'))}">${Object.entries(GAL_SORTS).map(([v, [, , l]]) => `<option value="${v}"${(b.galSort || 'ra') === v ? ' selected' : ''}>${esc(__(l))}</option>`).join('')}</select>` : ''}
         ${b.mode === 'table' ? `<div class="seg" role="group" aria-label="${esc(__('Density'))}"><button data-act="bdens" data-m="cozy" aria-pressed="${b.density !== 'compact'}">${__('Cozy')}</button><button data-act="bdens" data-m="compact" aria-pressed="${b.density === 'compact'}">${__('Compact')}</button></div>` : ''}
+        ${Hooks.browseBar.map(part => part()).join('')}
         <span class="muted"><span class="num">${fmtN(ids.length)}</span> ${unitWord}</span>
         <span class="sp"></span>
         <button class="btn sm" data-act="export" data-m="copy" data-tip="${esc(__('Copy up to 3,000 rows as tab-separated text'))}">${icon('copy', 13)}${__('Copy')}</button>

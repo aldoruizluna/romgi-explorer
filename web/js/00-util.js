@@ -29,6 +29,11 @@ const yieldToMain = () => (typeof scheduler !== 'undefined' && scheduler.yield ?
 /** Run a generator that yields between slices of work; returns what it returns. */
 async function runSliced(gen) { for (;;) { const r = gen.next(); if (r.done) return r.value; await yieldToMain(); } }
 
+/** Where a part of the page that only the local explorer has (web/js/*.local.js) plugs in. The hosted site is composed without those
+ *  files, so every list stays empty there. start: awaited before the engine is built; facets: D -> a facet or null; chips: entry -> markup
+ *  beside its title; browseBar: () -> markup in Browse's toolbar. */
+const Hooks = { start: [], facets: [], chips: [], browseBar: [] };
+
 const store = {
   get(k, d) { try { const v = localStorage.getItem('romgi.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('romgi.' + k, JSON.stringify(v)); } catch { /* storage can be blocked */ } },

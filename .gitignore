@@ -12,3 +12,5 @@ site/
 .playwright-mcp/
 # reference data fetched at build time (libretro-database, CC BY-SA 4.0): never committed
 data/reference/
+# one person's card: inventories and anything derived from them stay on their machine
+collection/

@@ -2,11 +2,15 @@
 """
 serve.py - run the romgi catalogue explorer against a local romdb.db.
 
-  python3 serve.py --db path/to/romdb.db [--version-json path/to/version.json] [--port 8765] [--open]
+  python3 serve.py --db path/to/romdb.db [--version-json path/to/version.json] [--port 8765] [--open] [--inventory path/to/inventory.tsv]
 
 Binds to 127.0.0.1 only. The database is opened read-only; the SQL console runs one SELECT at a time
 under an authoriser, a row cap and a time limit. The first start builds the dataset (about half a minute)
 and caches it next to this file; later starts load the cache.
+
+--inventory names the inventory of a card (inventory.py writes one); without it, collection/inventory.tsv is read when it exists.
+The server matches it against the catalogue and tells the page which entries are owned. That is all it does with it: the inventory
+stays on this machine, in a folder git ignores, and is no part of the dataset or of anything bundle.py builds.
 """
 from __future__ import annotations
 
@@ -26,12 +30,15 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import build_dataset as bd
+import inventory
 from compose import compose
 
 HERE = Path(__file__).resolve().parent
 SAFE_PRAGMAS = {"table_info", "table_xinfo", "index_list", "index_info", "foreign_key_list", "page_count", "page_size",
                 "quick_check", "database_list", "table_list", "user_version", "schema_version", "encoding"}
 MAX_ROWS = 20000
+KEPT = HERE / "collection" / "inventory.tsv"          # where an inventory loaded from the page is kept between starts; git ignores the folder
+LIST_CAP = 20000                                      # file names sent to the page per list; a card holds fewer
 
 
 class State:
@@ -39,6 +46,9 @@ class State:
     dataset_gz: bytes = b""
     dims: dict = {}
     slugs: list = []
+    catalogue = None           # inventory.Catalogue, built the first time an inventory is matched
+    mine: dict = {"loaded": False}
+    lock = threading.Lock()
 
 
 def ro():
@@ -67,6 +77,60 @@ def load_dataset(db, version_json, log=print):
             if not old.name.startswith(cache.stem.removesuffix(".json")):
                 old.unlink()
     State.dims = json.loads(gzip.decompress(State.dataset_gz))["dims"]
+
+
+def load_inventory(records, label):
+    """Match an inventory and keep the answer for the page: positions of owned entries with their copies, and the per-platform report.
+    Positions are in the dataset's order. The file names in the report are the inventory's own; nothing here is read from a link."""
+    with State.lock:
+        if State.catalogue is None:
+            State.catalogue = inventory.Catalogue.from_db(State.db, State.slugs)
+        res = inventory.match(records, State.catalogue)
+        State.mine = {
+            "loaded": True, "name": label, "records": res["records"], "n": len(State.slugs), "own": [[i, c] for i, c in res["own"].items()],
+            "platforms": res["platforms"], "unknown": res["unknown"],
+            "ambiguous": [[p, name, ids] for p, name, ids in res["ambiguous"][:LIST_CAP]], "unmatched": [[p, name] for p, name in res["unmatched"][:LIST_CAP]],
+        }
+    return State.mine
+
+
+def start_inventory(path, log=print):
+    """At start: the inventory named on the command line, else the one kept from an earlier visit. A file that cannot be read is
+    reported and the explorer starts without it."""
+    p = Path(path) if path else KEPT
+    if not path and not p.exists():
+        return
+    try:
+        mine = load_inventory(inventory.read(p), p.name)
+    except inventory.InventoryError as e:
+        State.mine = {"loaded": False, "error": str(e)}
+        log(f"inventory not loaded: {e}")
+        return
+    log(f"inventory {p.name}: {mine['records']:,} records, {len(mine['own']):,} catalogue entries owned")
+
+
+def post_inventory(body):
+    """An inventory chosen in the page. It is checked and matched first, and only a good one replaces the kept copy."""
+    text = body.get("text")
+    if not isinstance(text, str) or len(text.encode("utf-8")) > inventory.MAX_BYTES:
+        return {"error": "Send the inventory as text, at most %d MB." % (inventory.MAX_BYTES >> 20)}, 400
+    try:
+        records = inventory.parse(text)
+    except inventory.InventoryError as e:
+        return {"error": str(e)}, 400
+    KEPT.parent.mkdir(exist_ok=True)
+    tmp = KEPT.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(KEPT)
+    return load_inventory(records, KEPT.name), 200
+
+
+def forget_inventory():
+    """Stop showing a collection and remove the copy this server kept. A file named with --inventory is the user's and is left alone."""
+    with State.lock:
+        State.mine = {"loaded": False}
+        KEPT.unlink(missing_ok=True)
+    return State.mine
 
 
 def entry_detail(slug):
@@ -180,6 +244,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(d) if d else self._json({"error": "unknown slug"}, 404)
         if u.path == "/api/slugs":
             return self._json(State.slugs)
+        if u.path == "/api/mine":
+            return self._json(State.mine)
         if u.path == "/api/health":
             return self._json({"ok": True, "db": State.db})
         if u.path == "/favicon.ico":
@@ -194,6 +260,11 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             return self._json({"error": "bad json"}, 400)
+        if self.path == "/api/mine":
+            out, code = post_inventory(body)
+            return self._json(out, code)
+        if self.path == "/api/mine/forget":
+            return self._json(forget_inventory())
         sql = (body.get("sql") or "").strip().rstrip(";")
         if not sql:
             return self._json({"error": "Type a query first."})
@@ -221,11 +292,13 @@ def main():
     ap.add_argument("--version-json")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--open", action="store_true", help="open your default browser")
+    ap.add_argument("--inventory", help="the inventory of a card to show as your collection (default: collection/inventory.tsv when it exists)")
     a = ap.parse_args()
     if not Path(a.db).exists():
         sys.exit(f"database not found: {a.db}")
     State.db = str(Path(a.db).resolve())
     load_dataset(State.db, a.version_json)
+    start_inventory(a.inventory)
     srv = Server(("127.0.0.1", a.port), Handler)
     url = f"http://127.0.0.1:{a.port}/"
     print(f"romgi explorer ready: {url}  (database {State.db})", flush=True)

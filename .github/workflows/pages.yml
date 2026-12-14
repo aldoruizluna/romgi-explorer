@@ -39,6 +39,19 @@ jobs:
           python3 tests/test_reference.py
           python3 tests/test_reference_overlay.py
           node tests/reference.test.js
+
+      - name: Check the local explorer's "my collection" on an invented catalogue and card (matching, the filter, coverage, nothing to download)
+        run: |
+          python3 tests/test_inventory.py
+          python3 tests/make_synthetic.py dist/synthetic
+          python3 build_dataset.py --db dist/synthetic/romdb.db --version-json dist/synthetic/version.json --local --out dist/synthetic/dataset.local.json.gz
+          node tests/mine.test.js dist/synthetic
+
+      - name: Check the hosted site carries nothing of it, and publishes the same data files as main for the same catalogue
+        run: |
+          git fetch --no-tags --depth 1 origin main
+          git worktree add --detach "$RUNNER_TEMP/base" FETCH_HEAD
+          python3 tests/test_hosted.py --base "$RUNNER_TEMP/base"
       - id: compare
         run: python3 drift.py rebuild --event "${{ github.event_name }}" --site "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/version.json"
 

@@ -13,6 +13,7 @@ and the metadata around them, sliceable and pivotable, with box art and a SQL co
 | Box art | yes | yes, loaded from GameTDB (and libretro, for catalogues up to October 2026) while you look |
 | SQL console | on the real database, file names and URLs included | in your browser, on a copy with the download links emptied (about 40 MB, downloaded the first time you run a query) |
 | File names, URLs, torrent paths, CSV of a whole slice | yes | no |
+| My collection: what a memory card holds, against the catalogue | yes, from an inventory file that stays on your machine | no, not even the code |
 | Needs | Python 3.9+ (standard library only) | a browser (a desktop one for the SQL console) |
 
 ## Run it locally
@@ -27,6 +28,53 @@ weekly catalogue; `ROMGI_OPEN=0 ./run.sh` skips opening a browser window.
 
 To point it at a database you already have: `python3 serve.py --db path/to/romdb.db --version-json path/to/version.json --open`.
 It listens on `127.0.0.1` only and opens the database read-only.
+
+## My collection (local only)
+
+The local explorer can answer "what do I own, what is absent, and how much of each console do I have" for a memory card of game files.
+It works from an **inventory**: a tab-separated text file, one game file per line, that you make once and load.
+
+```bash
+python3 inventory.py scan /Volumes/CARD --out collection/inventory.tsv     # walks Roms/<console>/... on the card
+./run.sh                                                                   # finds collection/inventory.tsv by itself
+./run.sh --inventory ~/somewhere/else.tsv                                  # or name one
+```
+
+You can also load a file from the **My collection** tab. The inventory looks like this (`crc32` and `serial` are optional columns):
+
+```
+platform	file	size	crc32	serial
+GBA	Some Game (USA).zip	4194304	0a1b2c3d
+PS	disc-17.chd	400000000		SLUS-00000
+```
+
+- `platform` is a catalogue platform id (`gba`, `snes`, `ps1`, ...) or the name of the console folder on the card (`GBA`, `SFC`, `PS`, `MD`, ...;
+  the table is `FOLDERS` in `inventory.py`). A folder that is neither is reported, and you set the id by hand.
+- `file` is the file's name (a path inside the console folder is fine), `size` its bytes. The scanner skips pictures, saves and hidden files,
+  writes one line for a cue sheet and its tracks, and for a zip that holds one file takes that file's size and CRC32 from the zip's directory
+  without unpacking anything. The catalogue has no checksums, so the CRC32 is carried along and never compared.
+- Blank lines and lines starting with `#` are skipped; anything else that does not fit is refused with the line it is on.
+
+**Matching is exact and stays on one platform.** A record with a serial the catalogue has on that platform is that entry. Otherwise the
+file's name, with or without its extension, as written or with the characters a file system dislikes turned to underscores (the folding
+`reference.py` uses), must equal an entry's title or the name of one of its links. Nothing is guessed: no ignoring case, no dropping tags, no
+other platform. A file that fits two entries is **ambiguous** and counts for neither; the view lists those, the files that fit nothing, and the
+files that are a second copy of an entry, per platform. `python3 inventory.py match collection/inventory.tsv --db data/romdb.db` prints the same
+table in a terminal.
+
+With an inventory loaded the explorer has one more filter, **My collection** (Owned, More than one copy, Absent). It works like the others:
+on the left, as a row or column in Dice, as a chip on Browse's rows with an All / Owned / Absent switch, and in links (`#browse?f.own=absent&f.plat=gba`;
+a link carries the filter, never the collection). The **My collection** tab shows, per console, how many of the catalogue's titles you own
+(a title is a game with its regions, revisions and discs, the grouping Browse uses; you own it when you have any of them), prints the query
+its entry counts follow, and lists the absent games of a console in a stated order: number of RetroAchievements achievements, then number of
+sources, then name. That order means "widely known first". It is not a rating; the catalogue has no review scores, and the page says so.
+The list is titles and facts. It has no file names or addresses, cannot be exported, and its rows open nothing.
+
+**Where your collection lives.** The inventory is read where you keep it; one loaded from the page is copied to `collection/`, which git
+ignores, and "Forget this collection" removes that copy. The server matches it in memory at start and the page holds the answer in memory.
+It is not part of the dataset, of anything `bundle.py` builds, or of the hosted site: the feature's code, styles and Spanish strings are in
+files named `*.local.*`, which only the local page is composed from, and a test builds the site and searches it to prove it. Without an
+inventory the local explorer is what it was, plus the tab that offers to load one.
 
 ## What is in it
 
@@ -57,7 +105,7 @@ It listens on `127.0.0.1` only and opens the database read-only.
 Everything on the left narrows entries and links together. The count beside each value is what you would get by adding it.
 Alt-click excludes a value. The "SQL" button above the tabs prints the query that reproduces the current slice.
 
-Shortcuts: `/` search, `R` roll a random entry, `G` then `O D B S M Q L` to jump between views, `T` theme, `?` help.
+Shortcuts: `/` search, `R` roll a random entry, `G` then `O D B S M Q L` to jump between views (`C` for My collection, locally), `T` theme, `?` help.
 
 **English and Spanish.** The page opens in the first of the browser's languages it has, and the switch in the top bar (EN / ES) overrides that
 and is remembered; changing it reloads the page, which comes back to the same slice and view because both are in the address. Numbers
@@ -120,7 +168,8 @@ python3 -m http.server --directory site 8790                                    
 
 ```
 run.sh              one-command launcher: download the catalogue, build, serve
-serve.py            local server: dataset, per-entry rows, guarded SQL endpoint
+serve.py            local server: dataset, per-entry rows, guarded SQL endpoint, and the matched inventory of "my collection"
+inventory.py        the inventory of a memory card: the file format, a scanner that writes it, exact matching against the catalogue
 build_dataset.py    romdb.db -> compact columnar dataset (+ schema, profiles, quality checks)
 drift.py            guards: stops on a catalogue format it does not read, holds back a newest catalogue that is unfinished
 livedb.py           romdb.db -> the link-free copy the hosted SQL console runs on
@@ -128,16 +177,18 @@ vendor_sqljs.py     fetches sql.js for the hosted site, verified against a pinne
 reference.py        exact name/serial joins to pinned libretro metadata (box-art or link names, the platform-to-system table); source, licence
                     and catalogue-order binding travel with the overlay
 bundle.py           builds the hosted site (--pages) or the single-file versions into dist/
-compose.py          assembles the page from web/
+compose.py          assembles the page from web/ (files named *.local.* go into the local explorer's page only)
 pwa.py, icons.py    the web app manifest, the service worker's build id and file lists, and the app icons (drawn without an image library)
 refresh_history.py  adds the weekly snapshots published since data/history.json was written
-web/                index.html, css/, js/ (util, language, data, engine, charts, views, collections, SQL in the browser, links, the offline app),
-                    lang/ (the Spanish dictionary and the script that settles the language), sw.js (the service worker template),
+web/                index.html, css/, js/ (util, language, data, engine, charts, views, collections, SQL in the browser, links, the offline app;
+                    25-owned.local.js and 60-mine.local.js are "my collection"),
+                    lang/ (the Spanish dictionary, es.local.js for the local-only parts, and the script that settles the language), sw.js (the service worker template),
                     worker/ (the SQL engine), fonts/ (self-hosted, OFL), og/ (the link-preview card)
 data/history.json   weekly snapshot sizes, extracted from the romgi git history
 docs/img/           the screenshots above
 tests/              dataset-vs-SQL parity, a random-slice property test of the engine, the hosted files' transport, the engine
-                    before and after the detail arrives, the link-free copy, and the browser SQL engine
+                    before and after the detail arrives, the link-free copy, the browser SQL engine, and "my collection" on an
+                    invented catalogue and card
 .github/workflows/  pages.yml: the build that publishes the live site
 ```
 
@@ -151,6 +202,33 @@ python3 tests/test_reference.py
 python3 tests/test_reference_overlay.py
 node tests/reference.test.js
 ```
+
+"My collection" is tested on a catalogue and a card in which every game is invented (`tests/make_synthetic.py`), so these also run
+without romgi's database and without anyone's files:
+
+```bash
+python3 tests/test_inventory.py
+python3 tests/make_synthetic.py dist/synthetic
+python3 build_dataset.py --db dist/synthetic/romdb.db --version-json dist/synthetic/version.json --local --out dist/synthetic/dataset.local.json.gz
+node tests/mine.test.js dist/synthetic
+python3 tests/test_hosted.py --base ../a-checkout-of-main
+```
+
+`test_inventory.py` has a case for each matching rule (a serial, a link's name, a bare title, a folded name, a name that fits two
+entries, a serial two entries share, the same entry twice, the right name in the wrong console's folder, an unknown folder, an empty
+card), matches the whole invented card a second way by walking every entry, checks that each kind of malformed file is refused with its
+reason, runs the scanner over a folder tree and compares the CRC32 it reads from a zip's directory with one computed from the bytes, and
+drives the server's three calls over HTTP: what is kept and where, what "forget" removes, and that no answer holds a URL, a file name, a
+torrent path, a magnet or an infohash from the catalogue (in the invented catalogue each of those carries one marker word).
+`mine.test.js` loads the matched card into the database as a table, so each number has two answers to agree with: one from walking the
+entries and one from SQL. It checks that without an inventory the engine has exactly the filters it had; then, over random slices that
+combine the new filter with the others, the visible entries and links, the filter's own counts, cross-tab cells and the fast paths;
+the coverage table's entry columns against the query the view prints and its title columns against titles regrouped from the raw
+titles; the absent list against its stated rules; the filter's round trip through a link; and that nothing the new view, chips and switch
+draw contains a download locator, an address, a link, or an action that opens or exports anything.
+`test_hosted.py` builds the site from the invented catalogue and searches every published file (compressed ones unpacked) for any mark of
+the feature, checks that no script that builds the site reads an inventory, and, given a checkout of main, that the data files are
+byte-identical to main's for the same catalogue.
 
 The real-catalogue reference audit (`python3 tests/test_reference.py data/reference/<commit> dist/dataset.snapshot.json.gz
 dist/art.snapshot.json.gz dist/names.snapshot.json.gz`) checks field ranges, genre vocabulary, independent name/serial agreement and
@@ -196,7 +274,7 @@ writes fail, CSV quoting, and every example the console offers.
 `test_drift.py` breaks copies of a small catalogue (a renamed column, a dropped table, a fifth region, a link from an unknown source,
 schema version 5) and checks each is refused with the reason, while a new source, table or column is only mentioned, then runs the
 completeness rule over romgi's real weekly history: it must call exactly the six weeks that were about 40% short unfinished.
-`url.test.js` checks that every filter value has its own text form that reads back as itself, that 300 random slices (filters,
+`url.test.js` checks that every filter value (the collection filter's included, on an invented collection) has its own text form that reads back as itself, that 300 random slices (filters,
 exclusions, modes, grain, awkward queries, sorting, pivots) come back identical after being written to an address and read again, that
 names a catalogue no longer has are skipped and counted, and that bad values are ignored.
 `sources.test.js` checks the explorer on a catalogue with a source it has never seen: colour slots, source counts, the "Offered by"
@@ -218,7 +296,8 @@ carries the dictionary.
 Every message is written in English where it is used and passed through `__()`, `__h()` (markup), `__n()` (singular and plural) or `N_()`
 (marks a message in a table to be translated where it is drawn); a language is a dictionary from the English message to its translation in
 [`web/lang/es.js`](web/lang/es.js). A message that has no translation shows in English, so a gap is never a failure, but `tests/i18n.test.js`
-reads every message out of the source and the dataset and fails the build for a missing one, for a translation that loses a `{name}`, a
+reads every message out of the source and the dataset (messages only a `*.local.js` file uses belong in `web/lang/es.local.js`, the others in `es.js`,
+and it checks that too) and fails the build for a missing one, for a translation that loses a `{name}`, a
 plural form or a tag, for one that still reads as English, and for an entry nothing uses. Text the dataset builder writes in English and the
 page translates (flag, size-class and link-type names, the SQL examples) is read from the dataset; the data-quality checks' sentences live in
 `web/js/46-quality.js` and the builder supplies only their numbers. To add a language: add its code to `LOCALES` in `web/js/01-i18n.js` and
