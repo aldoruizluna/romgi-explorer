@@ -35,7 +35,9 @@ and the page makes no requests to any other host (its Content-Security-Policy al
   memory. **Rescan** walks it again. The header shows the file and folder counts and the total size.
 - A table with search-as-you-type (this folder and everything below it), sort by name, size or date, a type
   filter with counts, and breadcrumbs. Rows are virtualised, so 50,000 files scroll smoothly.
-- Opening a file shows text and images in a side panel (TSV and CSV as a table); anything else is a download.
+- Opening a file shows text and images in a side panel (TSV and CSV as a table); anything else is a download. A table cell that holds
+  only an address on this machine (`127.0.0.1`, `localhost` or a `*.localhost` name) becomes a link, labelled "Open in <column>", so
+  a table can point into another local app.
 - The address bar holds the folder, search, sort, type and open file (`#p=…&q=…&s=size&o=desc&t=text&f=…`),
   so any view can be bookmarked.
 - Keyboard: `/` search, `↑ ↓ PgUp PgDn Home End` move through rows, `Enter` opens, `Esc` closes the preview

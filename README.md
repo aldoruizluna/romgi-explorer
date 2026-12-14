@@ -31,6 +31,21 @@ It listens on `127.0.0.1` only and opens the database read-only.
 The local server also answers on any `*.localhost` name, for example http://romgi.localhost:8765, which browsers
 and curl send to this machine without an `/etc/hosts` entry.
 
+### A list of your own, matched to the catalogue
+
+`python3 serve.py --db … --list my-list.json` adds a **List** tab (key `g i`) to the local explorer: a list of titles you keep (a
+backlog, a top 50, what is on a card), grouped by platform, each title shown with its status in your list and the catalogue entry it
+matches. Click a row to open that entry's card; J and K step through the list. A title matches **exactly** when the two names differ
+only by case, accents, punctuation, small words or a variant in brackets, and **close** when a looser reading finds one game: one name
+adds "Disney's", the names differ only in spacing or in how long Japanese vowels are romanized ("Bouken" / "Boken"), or the
+catalogue adds a subtitle, holds the game under several subtitles that share one, spells the subtitle out in full, or leaves it out
+while other games of the series carry it (so a hack's borrowed subtitle does not count), or a "/" bundle names its first game. Betas,
+hacks and bootlegs are never a close match. A close match says which reading found it when you point at its chip, and a title with no
+match gets a Search button instead. The list file stays on your machine and is matched again whenever it changes; the hosted site never
+shows the tab. The format is described at the top of [lists.py](lists.py), and `python3 lists.py --db … --list …` prints the match
+without the page. A link to one row, `#list?lg=<group>&lr=<rank>`, opens its card directly, which is how another local page can point
+into the list.
+
 `folder-browser/` is a separate, dependency-free tool that serves a read-only, searchable view of any folder:
 `./folder-browser/run.sh /path/to/folder` (see [folder-browser/README.md](folder-browser/README.md)).
 
@@ -127,6 +142,7 @@ python3 -m http.server --directory site 8790                                    
 ```
 run.sh              one-command launcher: download the catalogue, build, serve
 serve.py            local server: dataset, per-entry rows, guarded SQL endpoint
+lists.py            matches a list of titles you keep (serve.py --list) against the catalogue, for the List view
 build_dataset.py    romdb.db -> compact columnar dataset (+ schema, profiles, quality checks)
 drift.py            guards: stops on a catalogue format it does not read, holds back a newest catalogue that is unfinished
 livedb.py           romdb.db -> the link-free copy the hosted SQL console runs on
@@ -155,6 +171,7 @@ Reference parser, binding and failure checks can also run without the catalogue:
 ```bash
 python3 tests/test_reference.py
 python3 tests/test_reference_overlay.py
+python3 tests/test_lists.py
 node tests/reference.test.js
 ```
 

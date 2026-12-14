@@ -2,7 +2,7 @@
 """
 serve.py - run the romgi catalogue explorer against a local romdb.db.
 
-  python3 serve.py --db path/to/romdb.db [--version-json path/to/version.json] [--port 8765] [--open]
+  python3 serve.py --db path/to/romdb.db [--version-json path/to/version.json] [--port 8765] [--open] [--list my-list.json]
 
 Binds to 127.0.0.1 only. The database is opened read-only; the SQL console runs one SELECT at a time
 under an authoriser, a row cap and a time limit. The first start builds the dataset (about half a minute)
@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import build_dataset as bd
+import lists
 from compose import compose
 
 HERE = Path(__file__).resolve().parent
@@ -36,6 +37,8 @@ MAX_ROWS = 20000
 
 class State:
     db: str = ""
+    list_path: str = ""              # --list: a list of titles kept outside the repository, matched against the catalogue
+    list_cache: tuple = (None, None)  # (the list file's mtime, the matched list)
     dataset_gz: bytes = b""
     dims: dict = {}
     slugs: list = []
@@ -181,6 +184,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(d) if d else self._json({"error": "unknown slug"}, 404)
         if u.path == "/api/slugs":
             return self._json(State.slugs)
+        if u.path == "/api/list":
+            if not State.list_path:
+                return self._json({"error": "no list: start the server with --list path/to/list.json"}, 404)
+            try:
+                return self._json(matched_list())
+            except (OSError, lists.ListError) as e:
+                return self._json({"error": str(e)}, 500)
         if u.path == "/api/health":
             return self._json({"ok": True, "db": State.db})
         if u.path == "/favicon.ico":
@@ -206,6 +216,18 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, "Not found", "text/plain")
 
 
+_list_lock = threading.Lock()
+
+
+def matched_list():
+    """The list matched against the catalogue; matched again whenever the list file changes."""
+    with _list_lock:
+        mtime = Path(State.list_path).stat().st_mtime
+        if State.list_cache[0] != mtime:
+            State.list_cache = (mtime, lists.match_list(State.db, lists.load_list(State.list_path)))
+        return State.list_cache[1]
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -222,11 +244,20 @@ def main():
     ap.add_argument("--version-json")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--open", action="store_true", help="open your default browser")
+    ap.add_argument("--list", help="a list of titles (JSON, see lists.py) to show as the List view; it stays on this machine")
     a = ap.parse_args()
     if not Path(a.db).exists():
         sys.exit(f"database not found: {a.db}")
     State.db = str(Path(a.db).resolve())
     load_dataset(State.db, a.version_json)
+    if a.list:
+        State.list_path = str(Path(a.list).resolve())
+        try:
+            res = matched_list()
+        except (OSError, lists.ListError) as e:
+            sys.exit(f"list: {e}")
+        c = res["counts"]
+        print(f"list {res['title']!r}: {res['titles']} titles, {c.get('exact', 0) + c.get('close', 0)} found in the catalogue", flush=True)
     srv = Server(("127.0.0.1", a.port), Handler)
     url = f"http://127.0.0.1:{a.port}/"
     print(f"romgi explorer ready: {url}  (database {State.db})", flush=True)

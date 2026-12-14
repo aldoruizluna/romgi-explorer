@@ -132,6 +132,9 @@ mark { background:none; color:inherit; font-weight:700; text-decoration:underlin
 .pv-body table { border-collapse:collapse; width:100%; font-size:13px; }
 .pv-body th, .pv-body td { text-align:left; padding:6px 12px; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:break-word; }
 .pv-body th { white-space:nowrap; position:sticky; top:0; background:var(--sunken); font-weight:600; color:var(--muted); font-size:12.5px; }
+.pv-body td.lnk { width:1%; white-space:nowrap; }
+.pv-body td.lnk a { color:var(--accent); text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:3px; border-radius:4px; }
+.pv-body td.lnk a:hover { text-decoration-thickness:2px; }
 .pv-body td.num { text-align:right; font-variant-numeric:tabular-nums; color:var(--muted); width:1%; white-space:nowrap; }
 .pv-body tr:hover td { background:var(--hover); }
 
