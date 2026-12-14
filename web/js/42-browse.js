@@ -139,6 +139,83 @@ const detailLoadingHTML = () => {
     <p class="muted" style="margin:0 22px 22px">${__('The counts, charts and filters are ready; the titles and sizes follow in a moment.')}</p></div>`;
 };
 
+/* ------------------------------------------------------------ the card's SQL: ready queries about the entry, and its rows read back */
+// The queries name their columns rather than SELECT * on links, so none of them reads a file's address (the hosted copy has those emptied).
+const CARD_Q = [
+  { id: 'entry', label: N_('Entry'), about: N_('The entry with its platform and brand.') },
+  { id: 'files', label: N_('Files'), about: N_('The files offered for it, largest first. Addresses are left out.') },
+  { id: 'regions', label: N_('Regions'), about: N_('The regions it was released in.') },
+  { id: 'eds', label: N_('Editions'), about: N_('Every release on its platform whose title starts the same, tags aside.') },
+  { id: 'disc', label: N_('Disc set'), about: N_('The discs of its set, in order.') },
+  { id: 'packs', label: N_('Torrent packs'), about: N_('The torrent packs its files are in: size, file count and when each was added.') },
+];
+function cardQueries(i) {
+  const D = App.D, L = D.L, s = sq(D.slugOf(i)), [a, z] = D.entryLinks(i);
+  const base = D.titleShown(i).replace(/\s*[([].*$/, '') || D.titleShown(i);      // the title without its tags, as Other editions groups them
+  let packs = false;
+  for (let l = a; l < z; l++) if (L.pack[l] >= 0) { packs = true; break; }
+  const sql = {
+    entry: `SELECT e.*, p.name AS platform_name, p.brand\nFROM entries e\nJOIN platforms p ON p.id = e.platform\nWHERE e.slug = ${s};`,
+    files: `SELECT source_id, type, format, filename, size, torrent_file_index\nFROM links\nWHERE entry = ${s}\nORDER BY size DESC;`,
+    regions: `SELECT r.id, r.name\nFROM regions_entries re\nJOIN regions r ON r.id = re.region\nWHERE re.entry = ${s};`,
+    eds: `SELECT slug, title, rom_id, ra_num_achievements\nFROM entries\nWHERE platform = ${sq(D.platformOf(i).id)}\n  AND substr(title, 1, ${base.length}) = ${sq(base)}\nORDER BY title;`,
+    disc: `SELECT m.member_index, m.member_label, e.slug, e.title\nFROM entry_group_members m\nJOIN entries e ON e.slug = m.entry\nWHERE m.group_id IN\n  (SELECT group_id FROM entry_group_members\n   WHERE entry = ${s})\nORDER BY m.member_index;`,
+    packs: `SELECT t.name, t.total_size, t.file_count,\n       datetime(t.added_at, 'unixepoch') AS added\nFROM torrents t\nWHERE t.infohash IN\n  (SELECT torrent_infohash FROM links\n   WHERE entry = ${s});`,
+  };
+  return CARD_Q.filter(q => (q.id !== 'disc' || D.groupOf(i)) && (q.id !== 'packs' || packs)).map(q => ({ ...q, sql: sql[q.id] }));
+}
+function cardSqlHTML(i) {
+  const qs = cardQueries(i), cur = qs.find(q => q.id === App.ui.cardSql) || qs[0], ok = App.sqlOK();
+  return `<section class="csql"><h3 class="sec-h">${icon('code', 14)}${__('This entry in SQL')}</h3>
+    <div class="seg csql-pick" role="group" aria-label="${esc(__('Query'))}">${qs.map(q => `<button data-act="cq" data-q="${q.id}" aria-pressed="${q === cur}">${esc(__(q.label))}</button>`).join('')}</div>
+    ${qs.map(q => `<div class="csql-q" data-q="${q.id}"${q === cur ? '' : ' hidden'}><p class="csql-about">${esc(__(q.about))}</p>
+      <div class="codebox"><pre>${hiSQL(q.sql)}</pre><div class="cb-foot"><button class="btn sm" data-act="copy" data-text="${esc(q.sql)}">${icon('copy', 13)}${__('Copy')}</button>${ok ? `<button class="btn sm primary" data-act="dr-sql" data-sql="${esc(q.sql)}">${icon('term', 13)}${__('Open in SQL')}</button>` : ''}</div></div></div>`).join('')}
+  </section>`;
+}
+const RAW_COPY = new Set(['slug', 'rom_id', 'search_key', 'title']);          // plain values worth copying; an address never gets a button
+const rawValue = v => (v === null || v === undefined ? '<span class="rr-null">null</span>'
+  : typeof v === 'number' ? `<span class="num">${esc(String(v))}</span>` : `<span class="rr-s">${esc(String(v))}</span>`);
+function rawRowsHTML(d) {
+  const D = App.D, e = d.entry || {}, view = ['fields', 'files', 'json'].includes(App.ui.cardRaw) ? App.ui.cardRaw : 'fields';
+  const srcIx = Object.fromEntries(D.dims.sources.map((s, k) => [s.id, k]));
+  const fields = Object.keys(e).map(k => {
+    const v = e[k], none = v === null || v === undefined;
+    const copy = RAW_COPY.has(k) && !none && v !== '' ? `<button class="btn sm ghost icon rr-cp" data-act="copy" data-text="${esc(String(v))}" aria-label="${esc(__('Copy {column}', { column: k }))}" data-tip="${esc(__('Copy'))}">${icon('copy', 12)}</button>` : '';
+    return `<tr><th scope="row">${esc(k)}</th><td>${rawValue(v)}</td><td class="rr-t">${none ? '' : typeof v === 'number' ? 'INTEGER' : 'TEXT'}</td><td class="rr-a">${copy}</td></tr>`;
+  }).join('') + `<tr><th scope="row">regions</th><td colspan="3">${d.regions.length ? d.regions.map(r => `<span class="cp">${esc(r)}</span>`).join(' ') : '<span class="rr-null">none</span>'}</td></tr>`;
+  const files = d.links.map(r => {
+    const s = srcIx[r.source_id], name = r.filename || r.torrent_file_path || r.name;
+    const where = [r.host, r.torrent_file_index != null ? __('file #{n} in its pack', { n: String(r.torrent_file_index) }) : '', r.requires_auth ? __('login required') : ''].filter(Boolean);
+    return `<tr><td class="rr-src">${s != null ? `${D.srcDot(s)}<span>${esc(D.dims.sources[s].short)}</span>` : esc(r.source_id || '')}</td>
+      <td><div class="rr-fn">${name ? esc(name) : '<span class="rr-null">null</span>'}</div><div class="rr-meta"><span class="cp">${esc(r.type || '·')}</span>${r.format ? `<span class="cp">${esc(r.format)}</span>` : ''}${where.length ? `<span>${esc(where.join(' · '))}</span>` : ''}</div></td>
+      <td class="rr-sz">${r.size ? `<b>${fmtBytes(r.size)}</b><span>${esc(__('{n} bytes', { n: fmtN(r.size) }))}</span>` : `<span class="rr-null">${esc(r.size_str || 'null')}</span>`}</td></tr>`;
+  }).join('');
+  const tab = (id, label, n) => `<button data-act="craw" data-v="${id}" aria-pressed="${view === id}">${esc(label)}${n != null ? `<span class="num rr-n">${n}</span>` : ''}</button>`;
+  return `<h3 class="sec-h">${icon('db', 14)}${__('Raw rows')}</h3>
+    <div class="seg rr-pick" role="group" aria-label="${esc(__('Show the rows as'))}">${tab('fields', __('Fields'), Object.keys(e).length + 1)}${tab('files', __('Files'), d.links.length)}${tab('json', 'JSON')}</div>
+    <div class="rr-pane" data-v="fields"${view === 'fields' ? '' : ' hidden'}><table class="rr-tbl rr-fields"><tbody>${fields}</tbody></table></div>
+    <div class="rr-pane" data-v="files"${view === 'files' ? '' : ' hidden'}>${d.links.length ? `<table class="rr-tbl rr-files"><thead><tr><th scope="col">${__('Source')}</th><th scope="col">${__('File')}</th><th scope="col" class="r">${__('Size')}</th></tr></thead><tbody>${files}</tbody></table>` : `<div class="vt-empty">${__('No files in the catalogue.')}</div>`}</div>
+    <div class="rr-pane" data-v="json"${view === 'json' ? '' : ' hidden'}><div class="codebox"><pre>${esc(JSON.stringify({ entry: d.entry, regions: d.regions, links: d.links }, null, 2))}</pre></div></div>`;
+}
+Object.assign(App.handlers, {
+  cq(el) {           // pick one of the card's queries; the choice is kept for the next card
+    App.ui.cardSql = el.dataset.q; App.saveUI();
+    const sec = el.closest('.csql');
+    $$('.csql-pick button', sec).forEach(b => b.setAttribute('aria-pressed', String(b === el)));
+    $$('.csql-q', sec).forEach(q => { q.hidden = q.dataset.q !== el.dataset.q; });
+  },
+  craw(el) {         // the rows as fields, as files or as the JSON the server sent
+    App.ui.cardRaw = el.dataset.v; App.saveUI();
+    const sec = el.closest('.raw');
+    $$('.rr-pick button', sec).forEach(b => b.setAttribute('aria-pressed', String(b === el)));
+    $$('.rr-pane', sec).forEach(p => { p.hidden = p.dataset.v !== el.dataset.v; });
+  },
+  'dr-sql'(el) {     // the card covers the SQL tab: close it in place (a history step would undo the switch), then open the query there
+    Drawer.close({ quiet: true }); Url.pushedCard = false; Tip.hide();
+    App.act({ dataset: { act: 'to-sql', sql: el.dataset.sql } });
+  },
+});
+
 App.views.browse = {
   render(root) {
     if (!App.D.detailReady) { root.innerHTML = detailLoadingHTML(); return; }
@@ -289,7 +366,6 @@ const Drawer = {
         ${why ? '' : `<div class="l2">${pk >= 0 ? esc(L.tidx[l] >= 0 ? __('torrent pack: {pack}, file #{n}', { pack: D.dims.packs[pk].label, n: String(L.tidx[l]) }) : __('torrent pack: {pack}', { pack: D.dims.packs[pk].label })) : __('direct download')}</div><div class="l2 more"></div>`}</div>
         <div class="sz">${sizeText(L.size[l], L.sb[l] === 6)}</div></div>`;
     }).join('');
-    const sqlEntry = `SELECT * FROM entries WHERE slug = ${sq(slug)};\n\nSELECT source_id, type, format, filename, size, torrent_infohash\nFROM links WHERE entry = ${sq(slug)};`;
     const art = `<div class="dr-art">${url ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer">` : ''}<div class="ph" ${url ? 'hidden' : ''}>${esc(p.code)}<small>${esc(regs.map(r => REG_CODE[r]).join(' '))}</small></div></div>`;
     $('#drawer').innerHTML = `<div class="dr-top">
         <span class="cp">${esc(p.code)}</span><span class="mono muted" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(slug)}</span>
@@ -319,8 +395,8 @@ const Drawer = {
           ${D.caps.sql && !why ? '' : `<div class="notice info" style="margin-top:10px">${icon('info', 16)}<div>${why ? `<b>${esc(why)}</b> ` : ''}${__('File names, URLs and raw rows appear when the explorer runs locally against the database.')}</div></div>`}</section>
         ${g ? `<section><h3 class="sec-h">${icon('disc', 14)}${__('Disc set')}<span class="eyebrow">${esc(g.title)}</span></h3><div class="sib">${g.members.map(([j, lab]) => `<button class="${j === i ? 'cur' : ''}" data-act="open" data-i="${j}">${esc(lab)}</button>`).join('')}</div></section>` : ''}
         ${eds.length ? `<section><h3 class="sec-h">${icon('layers', 14)}${__('Other editions')}<span class="eyebrow">${eds.length}</span></h3><div class="eds">${eds.map(j => `<button class="ed" data-act="open" data-i="${j}">${regChips(D.regIds(j))}<span class="ed-t">${esc(edLabel(j))}</span><span class="ed-s">${D.comboSources(E.smask[j]).map(s => `<i class="sd" style="--c:${D.srcVar(s)}"></i>`).join('')}</span><span class="num ed-z">${E.sumSize[j] ? fmtBytes(E.sumSize[j]) : '·'}</span></button>`).join('')}</div></section>` : ''}
-        ${why ? '' : `<section><h3 class="sec-h">${icon('code', 14)}${__('This entry in SQL')}</h3><div class="codebox"><pre>${hiSQL(sqlEntry)}</pre><div class="copy"><button class="btn sm" data-act="copy" data-text="${esc(sqlEntry)}">${icon('copy', 13)}${__('Copy')}</button></div></div></section>
-        <section class="raw" hidden><h3 class="sec-h">${icon('db', 14)}${__('Raw rows')}</h3><div class="codebox"><pre></pre></div></section>`}
+        ${why ? '' : `${cardSqlHTML(i)}
+        <section class="raw" hidden></section>`}
       </div>`;
     this.loadPics(i);
     const img = $('.dr-art img'); if (img) { img.addEventListener('error', () => { img.remove(); $('.dr-art .ph').hidden = false; }); }
@@ -329,7 +405,7 @@ const Drawer = {
       if (!d || App.sel !== i || withheld()) return;
       const rows = $$('#drawer .lk-row');
       d.links.forEach((r, k) => { const row = rows[k]; if (row) $('.more', row).innerHTML = `${esc(r.filename || '')}<br><span class="muted">${esc(r.host || '')}${r.requires_auth ? __(' · login required') : ''}</span>`; });
-      const raw = $('#drawer .raw'); raw.hidden = false; $('pre', raw).textContent = JSON.stringify({ entry: d.entry, regions: d.regions, links: d.links }, null, 2);
+      const raw = $('#drawer .raw'); raw.innerHTML = rawRowsHTML(d); raw.hidden = false;
     });
   },
 };
