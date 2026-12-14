@@ -455,6 +455,7 @@ const Drawer = {
   },
   render() {
     const srcBtn = s => `<button class="src-lnk" data-act="srcinfo" data-s="${s}" aria-label="${esc(__('About {source}', { source: App.D.dims.sources[s].name }))}" data-tip="${esc(__('About {source}', { source: App.D.dims.sources[s].name }))}">${esc(App.D.dims.sources[s].short)}</button>`;   // the source's own card in the Sources tab, never a file
+    // while withheld() names a reason the card offers no Copy link either (only Copy slug, the identifier printed beside it)
     const why = this.withheld = withheld();
     const i = App.sel, { D } = App, E = D.E, L = D.L, p = D.platformOf(i), slug = D.slugOf(i), fixed = D.fixTitle(i);
     const flags = D.flagLabels(i), regs = D.regIds(i), g = D.groupOf(i), [a, z] = D.entryLinks(i);
@@ -473,7 +474,7 @@ const Drawer = {
     $('#drawer').innerHTML = `<div class="dr-top">
         <span class="cp">${esc(p.code)}</span><span class="mono muted" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(slug)}</span>
         <button class="btn sm ghost icon" data-act="copy" data-text="${esc(slug)}" aria-label="${esc(__('Copy slug'))}" data-tip="${esc(__('Copy slug'))}">${icon('copy', 14)}</button>
-        ${Url.enabled ? `<button class="btn sm ghost icon" data-act="copylink" aria-label="${esc(__('Copy a link to this entry'))}" data-tip="${esc(__('Copy link'))}">${icon('link', 14)}</button>` : ''}
+        ${Url.enabled && !why ? `<button class="btn sm ghost icon" data-act="copylink" aria-label="${esc(__('Copy a link to this entry'))}" data-tip="${esc(__('Copy link'))}">${icon('link', 14)}</button>` : ''}
         <span class="sp"></span>
         <button class="btn sm ghost icon" data-act="dstep" data-d="-1" aria-label="${esc(__('Previous entry'))}" data-tip="${esc(__('Previous (K)'))}">${icon('chev-u', 14)}</button>
         <button class="btn sm ghost icon" data-act="dstep" data-d="1" aria-label="${esc(__('Next entry'))}" data-tip="${esc(__('Next (J)'))}">${icon('chev-d', 14)}</button>
