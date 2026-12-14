@@ -18,7 +18,8 @@ explorer shows it as the List view. The format:
         "platforms": ["snes"],                catalogue platform ids to match in; empty means "the catalogue has no such platform"
         "meta": "2,691 files on the card",    optional, shown beside the name
         "source": "http://top50.localhost:8790/#p=…",   optional link back to where the list came from (loopback URLs only)
-        "rows": [ {"title": "Star Pilot", "status": "have", "source": "http://…"}, … ]   ranked: the order is the rank
+        "rows": [ {"title": "Star Pilot", "status": "have", "source": "http://…", "note": "…"}, … ]   ranked: the order is the rank
+                                              a row's optional note (one line, up to 200 characters) shows under its title
       }
     ]
   }
@@ -43,6 +44,7 @@ from pathlib import Path
 REGION_ORDER = {"us": 0, "eu": 1, "jp": 2, "other": 3}
 LOOPBACK_URL = re.compile(r"^https?://(127\.0\.0\.1|localhost|[a-z0-9-]+(\.[a-z0-9-]+)*\.localhost)(:\d+)?(/|$)", re.I)
 MAX_ROWS = 20000
+NOTE_MAX = 200   # characters of a row's note that are kept
 TONES = ("good", "warn", "accent", "serious", "critical", "muted")   # how the page colours a status
 
 
@@ -125,7 +127,9 @@ def load_list(path) -> dict:
                 r = {"title": r}
             if not isinstance(r, dict) or not isinstance(r.get("title"), str) or not r["title"].strip():
                 raise ListError(f"group {g['name']!r}: each row needs a 'title'")
-            rows.append({"title": r["title"].strip(), "status": str(r.get("status") or ""), "source": url_or_none(r.get("source"))})
+            note = r.get("note")   # a line of the list's own about the row (where it is, what was matched), shown under the title
+            rows.append({"title": r["title"].strip(), "status": str(r.get("status") or ""), "source": url_or_none(r.get("source")),
+                         "note": " ".join(note.split())[:NOTE_MAX] if isinstance(note, str) else ""})
         total += len(rows)
         groups.append({"name": g["name"], "platforms": plats, "meta": str(g.get("meta") or ""),
                        "source": url_or_none(g.get("source")), "rows": rows})
