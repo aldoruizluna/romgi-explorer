@@ -87,7 +87,7 @@ for (const f of fs.readdirSync(jsDir).filter(x => x.endsWith('.js')).sort()) {
   }
 }
 // calls whose argument is a variable: each reads a table whose messages are marked N_() or come from the dataset
-const DYNAMIC_OK = [/^__\(g\.label\)/, /^__\(t\.label\)/, /^__\(c\.label\)/, /^__\(c\.title\)/, /^__\(c\.blurb\)/, /^__\(x\.label\)/, /^__\(l\)/, /^__\(q\.label\)/, /^__\(m\.label\)/,
+const DYNAMIC_OK = [/^__\(g\.label\)/, /^__\(t\.label\)/, /^__\(c\.label\)/, /^__\(c\.title\)/, /^__\(c\.blurb\)/, /^__\(x\.label\)/, /^__\(l\)/, /^__\(q\.label\)/, /^__\(q\.about\)/, /^__\(m\.label\)/,
   /^__\(SEV\[s\]\.label\)/, /^__\(e\.title\)/, /^__\(e\.note\)/, /^__\(x\.kind\)/, /^__\(h\.status\)/, /^__\(k\)/, /^__\(b\.note\)/, /^__\(NL_NAMES\[v\]\)/, /^__\(RA_NAMES\[v\]\)/,
   /^__\(ART_NAMES\[v\]\)/, /^__\(Live\.phase\)/, /^__\(f\.label\)/, /^__\(s\.label\)/, /^__\(s\.hint\)/, /^__\(r\.name\)/, /^__\(x\)/, /^__\(el\.textContent/, /^__\(el\.getAttribute/,
   /^__\(known/, /^__\(WHY\[/, /^__\(msg/, /^__\(SEV/, /^__\(QUALITY/, /^__\(what\)/, /^__\(p\.label\)/, /^__\(\)/];
