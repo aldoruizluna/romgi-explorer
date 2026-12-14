@@ -390,7 +390,7 @@ class Server(Synthetic):
         collection; no call takes the collection and answers with link data. A new call has to be added here, where it is reviewed."""
         src = (ROOT / "serve.py").read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r'"(/api/[a-z][a-z/]*)"', src)),
-                         {"/api/dataset", "/api/entry", "/api/slugs", "/api/mine", "/api/health", "/api/mine/forget", "/api/sql", "/api/sqlcsv"})
+                         {"/api/dataset", "/api/entry", "/api/slugs", "/api/mine", "/api/list", "/api/health", "/api/mine/forget", "/api/sql", "/api/sqlcsv"})
         detail = src[src.index("def entry_detail"):src.index("def run_sql")]
         self.assertNotIn("mine", detail)
         self.assertNotIn("State.mine", src[src.index("def do_GET"):src.index('if u.path == "/api/mine"')])

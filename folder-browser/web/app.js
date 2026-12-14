@@ -240,6 +240,7 @@
     if (cur || row.length) { row.push(cur); out.push(row); }
     return out;
   }
+  var LOCAL_URL = /^https?:\/\/(127\.0\.0\.1|localhost|[a-z0-9-]+(\.[a-z0-9-]+)*\.localhost)(:\d{1,5})?(\/[^\s"<>]*)?$/i;
   function tableFrom(rowsIn) {
     var t = el("table"), head = rowsIn[0] || [], thead = el("thead"), tr = el("tr");
     var numeric = head.map(function (_, c) { return rowsIn.slice(1).every(function (r) { return r[c] === undefined || r[c] === "" || /^-?[\d.,]+$/.test(r[c]); }); });
@@ -247,7 +248,14 @@
     var tb = el("tbody");
     rowsIn.slice(1).forEach(function (r) {
       var row = el("tr");
-      head.forEach(function (_, c) { row.appendChild(el("td", numeric[c] ? "num" : "", r[c] == null ? "" : r[c])); });
+      head.forEach(function (h, c) {
+        var v = r[c] == null ? "" : r[c];
+        if (!LOCAL_URL.test(v)) { row.appendChild(el("td", numeric[c] ? "num" : "", v)); return; }
+        // a cell that is only an address on this machine (another local app) becomes a link to it; anything else stays text
+        var td = el("td", "lnk"), a = el("a", "", h ? "Open in " + h : new URL(v).hostname);
+        a.href = v; a.target = "_blank"; a.rel = "noopener noreferrer"; a.title = v;
+        td.appendChild(a); row.appendChild(td);
+      });
       tb.appendChild(row);
     });
     t.appendChild(tb); return t;

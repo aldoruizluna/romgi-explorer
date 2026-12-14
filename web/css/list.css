@@ -1,0 +1,80 @@
+/* ------------------------------------------------------------- list (local server with --list): an index of groups, then one group's titles */
+.ls { display: flex; flex-direction: column; gap: 14px; container: ls / inline-size; }
+.ls-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 24px; }
+.ls-title { min-width: 0; max-width: 72ch; }
+.ls-title h2 { margin: 0; font: 600 18px/1.25 var(--font-ui); letter-spacing: -0.01em; text-wrap: balance; }
+.ls-title p { margin: 4px 0 0; font-size: 12.5px; }
+.ls-sum { color: var(--ink-2); font-family: var(--font-ui); }
+.ls-sum b { color: var(--ink); font-weight: 600; }
+.ls-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.ls-field { display: flex; flex-direction: column; gap: 5px; }
+.ls-field > span { font: 500 10.5px/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+
+.ls-body { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.ls-index { position: sticky; top: 8px; max-height: calc(100vh - var(--topbar-h) - 120px); overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.ls-g { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "n c" "b b" "m m"; gap: 5px 10px; width: 100%;
+  padding: 8px 10px; border-radius: var(--r-s); text-align: left; color: var(--ink-2); border: 1px solid transparent; }
+.ls-g:hover { background: var(--panel-2); color: var(--ink); }
+.ls-g[aria-current="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--ink); }
+.ls-g:first-child { margin-bottom: 4px; }
+.ls-g-n { grid-area: n; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ls-g-n .nm { color: var(--ink); font-weight: 550; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ls-g-n .cp { height: 16px; font-size: 9.5px; padding: 0 4px; }
+.cp.none { color: var(--ink-4); border-style: dashed; background: transparent; text-transform: none; font-weight: 500; }
+.ls-g-c { grid-area: c; font-size: 12px; color: var(--ink); align-self: center; }
+.ls-g-m { grid-area: m; font-size: 11.5px; }
+.ls-bar { grid-area: b; display: flex; height: 4px; border-radius: 2px; overflow: hidden; background: var(--line); gap: 1px; }
+.ls-bar i { display: block; height: 100%; }
+.ls-bar .m-exact { background: var(--good); } .ls-bar .m-close { background: var(--warn); } .ls-bar .m-none { background: var(--ink-4); } .ls-bar .m-no-platform { background: var(--line-2); }
+
+.ls-main { min-height: 320px; }
+.ls-mh { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+.ls-mh h3 { margin: 0; font: 600 14px/1.25 var(--font-ui); }
+.ls-mh p { margin: 3px 0 0; font-size: 12px; }
+.ls-note { padding: 8px 16px; font-size: 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.ls-scroll { overflow-x: auto; }
+.ls-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ls-table th { text-align: left; font: 500 10.5px/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3);
+  padding: 10px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--panel); position: sticky; top: 0; z-index: 1; }
+.ls-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.ls-table tr:last-child td { border-bottom: 0; }
+.ls-table tr.can { cursor: pointer; }
+.ls-table tbody tr:hover td { background: var(--panel-2); }
+.ls-table tr.sel td { background: var(--accent-soft); }
+.ls-table .rk { width: 1%; text-align: right; color: var(--ink-3); padding-left: 16px; font-size: 12px; }
+.ls-table .tt { width: 38%; max-width: 0; }
+.ls-tt { display: block; color: var(--ink); font-weight: 500; overflow-wrap: break-word; }
+.ls-grp { display: block; font-size: 11.5px; margin-top: 2px; }
+.ls-table .st { width: 1%; white-space: nowrap; }
+.ls-table .cat { width: 62%; max-width: 0; }
+.ls-cat-t { display: block; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-cat-m { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 3px; font-size: 11.5px; color: var(--ink-3); }
+.ls-cat-m .cp { height: 16px; font-size: 9.5px; padding: 0 4px; }
+.ls-cat-m .ra { display: inline-flex; align-items: center; gap: 3px; color: var(--warn); }
+.ls-table .ac { width: 1%; text-align: right; padding-right: 14px; white-space: nowrap; }
+
+.ls-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px; font-size: 11.5px; font-weight: 500;
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); background: color-mix(in srgb, var(--c) 12%, transparent); color: var(--c); }
+.t-good { --c: var(--good); } .t-warn { --c: var(--warn); } .t-accent { --c: var(--accent-text); } .t-serious { --c: var(--serious); }
+.t-critical { --c: var(--critical); } .t-muted { --c: var(--ink-3); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .ls-chip.t-warn { --c: #9a6700; } }
+:root[data-theme="light"] .ls-chip.t-warn { --c: #9a6700; }
+.ls-err { max-width: 640px; display: flex; flex-direction: column; gap: 10px; }
+.ls-err p { margin: 0; }
+
+@container ls (max-width: 860px) {
+  .ls-body { grid-template-columns: minmax(0, 1fr); }
+  .ls-index { position: static; max-height: none; flex-direction: row; overflow-x: auto; padding: 6px; scroll-snap-type: x proximity; }
+  .ls-g { min-width: 168px; scroll-snap-align: start; }
+  .ls-g:first-child { margin-bottom: 0; }
+}
+@container ls (max-width: 560px) {
+  .ls-table .st, .ls-table th:nth-child(3) { display: none; }
+  .ls-table .ac .btn span { display: none; }
+  .ls-table { table-layout: fixed; }                       /* fixed columns, so a long title wraps instead of widening the table */
+  .ls-table .rk { width: 34px; padding-left: 8px; padding-right: 6px; }
+  .ls-table .tt, .ls-table .cat { width: auto; }
+  .ls-table .ac { width: 52px; padding-right: 8px; }
+  .ls-table td, .ls-table th { padding-left: 6px; padding-right: 6px; }
+  .ls-table th { white-space: normal; line-height: 1.3; }
+}

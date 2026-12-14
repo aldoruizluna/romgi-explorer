@@ -255,6 +255,7 @@ const Drawer = {
     }
   },
   step(dir) {
+    if (App.ui.view === 'list') return App.views.list.step(dir);       // the list steps through its own rows
     const ids = App.S.visIdx('entries'); if (!ids.length) return;
     let lo = 0, hi = ids.length;
     while (lo < hi) { const m = (lo + hi) >> 1; if (ids[m] < App.sel) lo = m + 1; else hi = m; }

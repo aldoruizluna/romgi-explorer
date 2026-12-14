@@ -64,6 +64,14 @@ const Url = {
     set(ui.pivot, 'top', num(u.pt, [0, 10, 20, 50])); set(ui.pivot, 'sort', one(u.ps, ['value', 'label', 'natural']));
     if (u.pz !== undefined) ui.pivot.totals = u.pz !== '0';
     set(ui, 'treemap', one(u.tm, ['entries', 'links', 'bytes'])); set(ui, 'stack', one(u.st, ['abs', 'pct']));
+    if (u.lg !== undefined) ui.list.g = String(u.lg);
+    if (u.ls !== undefined) ui.list.st = String(u.ls);
+    set(ui.list, 'm', one(u.lm, ['', 'found', 'close', 'none']));
+    if (/^\d{1,5}$/.test(u.lr || '')) {                                  // a link to one row of the list: its card opens once linked,
+      ListData.pendingRank = +u.lr;                                      // and filters the link did not name stand aside so the row shows
+      if (u.ls === undefined) ui.list.st = '';
+      if (u.lm === undefined) ui.list.m = '';
+    }
     if (p.card) this.pending = { ...(this.pending || {}), card: p.card };
     App.saveUI();
     return bad;
@@ -92,6 +100,7 @@ const Url = {
       for (const [k, name] of [['row', 'pr'], ['col', 'pc'], ['measure', 'pm'], ['norm', 'pn'], ['top', 'pt'], ['sort', 'ps']]) diff(ui.pivot, d.pivot, k, name);
       diff(ui.pivot, d.pivot, 'totals', 'pz', v => (v ? '1' : '0'));
     } else if (ui.view === 'overview') { diff(ui, d, 'treemap', 'tm'); diff(ui, d, 'stack', 'st'); }
+    else if (ui.view === 'list') { diff(ui.list, d.list, 'g', 'lg'); diff(ui.list, d.list, 'st', 'ls'); diff(ui.list, d.list, 'm', 'lm'); }
     const card = App.sel != null && D.detailReady ? D.slugOf(App.sel) : (this.pending && this.pending.card) || '';
     if (card) add('c', card);
     return ui.view + (parts.length ? '?' + parts.join('&') : '');

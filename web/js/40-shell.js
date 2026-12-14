@@ -17,6 +17,7 @@ const DEFAULT_UI = {
   browse: { mode: 'table', sortKey: 'title', dir: 1, density: 'cozy', artOnly: true, galSort: 'ra', group: true },
   pivot: { row: 'plat', col: 'src', measure: 'links', norm: 'none', top: 20, sort: 'value', totals: true },
   treemap: 'entries', stack: 'abs', sqlpeek: false, schemaTable: 'entries', sqlText: '',
+  list: { g: '', st: '', m: '' },           // the List view (local server with --list): group, status in the list, catalogue match
 };
 
 const App = {
@@ -387,7 +388,9 @@ const afterFirstPaint = () => new Promise(done => {
 });
 async function boot() {
   const bl = window.ROMGI_LANG || { code: 'en' };          // settled by web/lang/boot.js, which also started fetching the dictionary
-  Theme.apply(); Tip.init(); App.loadUI();
+  Theme.apply(); Tip.init();
+  await ListData.load();                    // local server only: a list adds its tab before the saved view is checked
+  App.loadUI();
   try {
     await Promise.all([afterFirstPaint(), Promise.race([bl.ready, sleep(4000)])]);       // a dictionary that never arrives must not hold the page
     Lang.use(bl.code, bl.locale); Lang.apply(document);
