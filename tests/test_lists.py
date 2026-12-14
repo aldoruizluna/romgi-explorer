@@ -56,6 +56,9 @@ ENTRIES = [  # slug, title, platform, ra, regions
     ("star-pilot-2", "Star Pilot II - Ace Wing", "snes", 0, "us"),
     ("sky-party", "Disney's Sky Party", "snes", 0, "us"),
     ("kaze-bouken", "Kaze no Bouken - Shoujo Hen", "snes", 0, "jp"),
+    ("hoshi-justice", "Hoshi no Seigi / Star Justice (USA)", "snes", 0, "us"),
+    ("ace-wing", "Space Duel - Ace Wing", "snes", 0, "us"),
+    ("crane-cave", "Dana Crane's Cave Run", "snes", 0, "us"),
 ]
 
 
@@ -110,6 +113,9 @@ def main():
                 "Disney's Moon Quest",
                 "Sky Party",
                 "Kaze no Boken: Shojo Hen",
+                "Star Justice",
+                "Ace Wing: Space Duel",
+                "David Crane's Moon Quest",
             ]},
             {"name": "Nowhere", "platforms": ["vectron"], "source": "https://example.com/", "rows": ["Star Pilot"]},
         ]})
@@ -146,14 +152,19 @@ def main():
     check("close: long vowels romanized another way", why("Kaze no Boken: Shojo Hen") == ("close", "romanization"), why("Kaze no Boken: Shojo Hen"))
     check("romaji folds ou, oo, uu and oh", lists.romaji("ryuu ga gotoku") == lists.romaji("ryu ga gotoku")
           and lists.romaji("kaze no bouken") == "kazenoboken" and lists.romaji("ohsama") == "osama")
+    check("close: one of the catalogue's names for the game", why("Star Justice") == ("close", "alt-name"), why("Star Justice"))
+    check("close: the same parts in another order", why("Ace Wing: Space Duel") == ("close", "order"), why("Ace Wing: Space Duel"))
+    check("close: another maker's name in front", why("David Crane's Moon Quest") == ("close", "prefix")
+          and rows["David Crane's Moon Quest"]["slug"] == "moon-quest", why("David Crane's Moon Quest"))
+    check("a possessive that is not a maker stays part of the title", lists.BRAND.match("Dana Crane's Cave Run") is None)
     check("exact matches carry no reason", why("Star Pilot") == ("exact", ""))
     check("close: the subtitle reading says so", why("Moon Quest") == ("close", "subtitle-added"))
     check("close: the bundle reading says so", why("Block Drop / Tile Fall") == ("close", "bundle"))
-    check("ranks follow the list's order", [r["rank"] for r in res["groups"][0]["rows"]] == list(range(1, 17)))
+    check("ranks follow the list's order", [r["rank"] for r in res["groups"][0]["rows"]] == list(range(1, 20)))
     g2 = res["groups"][1]
     check("no-platform: an unknown platform matches nothing", g2["rows"][0]["match"] == "no-platform" and g2["unknown"] == ["vectron"])
     check("platform names come from the catalogue", res["groups"][0]["platformNames"] == ["Super Nintendo"])
-    check("counts add up", sum(res["counts"].values()) == res["titles"] == 17, res["counts"])
+    check("counts add up", sum(res["counts"].values()) == res["titles"] == 20, res["counts"])
 
     # ---- refusing a malformed list
     def refused(data):
@@ -192,7 +203,7 @@ def main():
     check("/api/list: 404 without --list", code == 404 and "error" in body, code)
     serve.State.list_path = lst_path
     code, body = get("/api/list")
-    check("/api/list: the matched list", code == 200 and body["titles"] == 17, code)
+    check("/api/list: the matched list", code == 200 and body["titles"] == 20, code)
     time.sleep(0.05)
     write(lst_path, {"title": "Changed", "groups": [{"name": "SNES", "platforms": ["snes"], "rows": ["Star Pilot"]}]})
     os.utime(lst_path, (time.time() + 5, time.time() + 5))
