@@ -12,7 +12,8 @@ Builds the site (bundle.py --pages) from an invented catalogue (tests/make_synth
   - none of the scripts that build what is published reads an inventory or the collection folder;
   - with --base: the same catalogue built by that checkout's code gives byte-identical data files (catalogue, detail, box art), the
     same reference overlay (built here offline from invented libretro records, so it holds facts and the comparison means something),
-    the same Spanish dictionary file, the same link-free SQL copy (livedb.py's output) and the same set of file names. In CI the base
+    the same Spanish dictionary except for added messages (new text on the page needs its Spanish; nothing the base has may change or
+    go, and an added message may not carry a mark of the collection feature), the same link-free SQL copy (livedb.py's output) and the same set of file names. In CI the base
     is main, so a pull request cannot change what the site publishes by accident.
     Not compared byte for byte: index.html and the service worker (sw.js), which change whenever the page's code does (the shared scripts
     carry the hook lists the local files plug into), so an installed copy of the site offers one "Reload"; version.json (it names those
@@ -22,6 +23,7 @@ Builds the site (bundle.py --pages) from an invented catalogue (tests/make_synth
 import argparse
 import gzip
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -37,7 +39,20 @@ from compose import compose    # noqa: E402
 
 MARKERS = ["My collection", "Mi colección", "my_collection", "/api/mine", "inventory", "Inventario", "attachOwned", "mineCoverage", "own-chip", "mine-kpis",
            "Owned", "En la colección", "Absent titles", "Títulos ausentes", "f.own", "OWN_TOKENS", "minecov", "Title owned", "File details, Copy and CSV"]
-DATA = ("catalogue.*.bin", "detail.*.bin", "art.*.bin", "meta.*.bin", "lang-es.*.js")
+DATA = ("catalogue.*.bin", "detail.*.bin", "art.*.bin", "meta.*.bin")
+LANG = "lang-es.*.js"
+ENTRY = re.compile(r'^  "(?:[^"\\]|\\.)*": "(?:[^"\\]|\\.)*",$')   # one message of web/lang/es.js on its own line
+
+
+def only_added_messages(new: str, old: str) -> list:
+    """The Spanish dictionary may gain messages for new text on the page, and nothing else: taking out the lines it adds must give the
+    base's file back byte for byte, so no message is changed or removed and nothing outside the messages moves. Returns the added lines."""
+    a, b = new.split("\n"), old.split("\n")
+    have, added, kept = set(b), [], []
+    for line in a:
+        (added if line not in have and ENTRY.match(line) else kept).append(line)
+    assert "\n".join(kept) == old, "the Spanish dictionary changes or removes something the base publishes"
+    return added
 FACTS = {"genre": "Action", "developer": "Example Studio", "publisher": "Example Publisher", "releaseyear": "1998", "releasemonth": "3", "maxusers": "2"}
 
 
@@ -122,11 +137,17 @@ def main() -> int:
             assert len(new) == 1 and len(old) == 1, f"{pattern}: expected one file in each site"
             assert new[0].name == old[0].name and new[0].read_bytes() == old[0].read_bytes(), f"{pattern}: this branch publishes different data than the base for the same catalogue"
             same += 1
+        new, old = sorted(site.glob(LANG)), sorted(base.glob(LANG))
+        assert len(new) == 1 and len(old) == 1, f"{LANG}: expected one file in each site"
+        added = only_added_messages(new[0].read_text(encoding="utf-8"), old[0].read_text(encoding="utf-8"))
+        assert not [m for m in MARKERS for line in added if m in line], "an added Spanish message carries a mark of the collection feature"
         assert (tmp / "new" / "livedb.sqlite.gz").read_bytes() == (tmp / "base" / "livedb.sqlite.gz").read_bytes(), "the SQL copy differs from the base's"
-        names = lambda s: sorted(str(p.relative_to(s)) for p in s.rglob("*") if p.is_file())
+        # the Spanish file is named by its hash, so when it gains messages only its name changes
+        names = lambda s: sorted("lang-es.js" if p.match(LANG) else str(p.relative_to(s)) for p in s.rglob("*") if p.is_file())
         assert names(site) == names(base), f"the site's files differ: {sorted(set(names(site)) ^ set(names(base)))}"
-        print(f"ok   {same} published files (catalogue, detail, box art, the reference overlay with {covered} entries' facts, the Spanish dictionary) "
-              f"and the SQL copy are byte-identical to the base's for the same catalogue, and the site has the same {len(names(site))} file names")
+        print(f"ok   {same} published files (catalogue, detail, box art, the reference overlay with {covered} entries' facts) and the SQL copy "
+              f"are byte-identical to the base's for the same catalogue, the Spanish dictionary only adds {len(added)} message(s) for new text, "
+              f"and the site has the same {len(names(site))} file names")
         print("note not compared byte for byte: index.html, sw.js and version.json (they change with the page's code), sql.js and its worker "
               "(not fetched offline), and the icons, fonts and manifest (names only)")
     return 0
