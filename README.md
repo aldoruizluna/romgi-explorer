@@ -29,6 +29,12 @@ weekly catalogue; `ROMGI_OPEN=0 ./run.sh` skips opening a browser window.
 To point it at a database you already have: `python3 serve.py --db path/to/romdb.db --version-json path/to/version.json --open`.
 It listens on `127.0.0.1` only and opens the database read-only.
 
+The local server also answers on any `*.localhost` name, for example http://romgi.localhost:8765, which browsers
+and curl send to this machine without an `/etc/hosts` entry.
+
+`folder-browser/` is a separate, dependency-free tool that serves a read-only, searchable view of any folder:
+`./folder-browser/run.sh /path/to/folder` (see [folder-browser/README.md](folder-browser/README.md)).
+
 ## My collection (local only)
 
 The local explorer can answer "what do I own, what is absent, and how much of each console do I have" for a memory card of game files.

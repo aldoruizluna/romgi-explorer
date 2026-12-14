@@ -211,8 +211,9 @@ class Handler(BaseHTTPRequestHandler):
             sys.stderr.write("%s %s\n" % (self.command, self.path.split("?")[0]))
 
     def _host_ok(self):
-        host = (self.headers.get("Host") or "").split(":")[0]
-        return host in ("127.0.0.1", "localhost")
+        # loopback names only; *.localhost always resolves to this machine (RFC 6761), e.g. http://romgi.localhost:8765
+        host = (self.headers.get("Host") or "").split(":")[0].lower()
+        return host in ("127.0.0.1", "localhost") or host.endswith(".localhost")
 
     def _send(self, code, body, ctype, extra=None):
         if isinstance(body, str):
