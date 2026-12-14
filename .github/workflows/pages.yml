@@ -39,6 +39,9 @@ jobs:
           python3 tests/test_reference.py
           python3 tests/test_reference_overlay.py
           node tests/reference.test.js
+
+      - name: Check the folder browser (path safety, loopback-only bind, index, read-only browse)
+        run: python3 -m unittest discover -s folder-browser/tests -v
       - id: compare
         run: python3 drift.py rebuild --event "${{ github.event_name }}" --site "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/version.json"
 

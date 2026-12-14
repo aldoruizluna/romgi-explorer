@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Folder browser</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l2 2.2h8.6A1.5 1.5 0 0 1 21 9.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6M9 9h2"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-4.6-4.6L6 19.5"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5.5" width="13" height="13" rx="2"/><path d="m16 10.5 5-3v9l-5-3"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="4.5" rx="1"/><path d="M5 8.5V19a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8.5M10 12.5h4"/></symbol>
+  <symbol id="i-document" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8.5 17.5h7v-5h-7z"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></symbol>
+  <symbol id="i-other" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.4-4.4"/></symbol>
+  <symbol id="i-rescan" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3.5V8h4.5M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20.5V16h-4.5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M4.5 19.5h15"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="m7 14 5 5 5-5"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="title">
+    <h1 id="root">Folder</h1>
+    <p id="stats" class="stats">Reading the index…</p>
+  </div>
+  <div class="top-actions">
+    <span id="status" class="status" role="status" aria-live="polite"></span>
+    <button type="button" id="rescan" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-rescan"/></svg><span>Rescan</span></button>
+  </div>
+</header>
+
+<div class="tools">
+  <nav id="crumbs" class="crumbs" aria-label="Folder path"></nav>
+  <div class="filters">
+    <label class="search">
+      <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="q" type="search" placeholder="Search this folder and below" aria-label="Search names in this folder and below" autocomplete="off" spellcheck="false" enterkeyhint="search">
+      <kbd aria-hidden="true">/</kbd>
+    </label>
+    <select id="type" aria-label="Filter by type">
+      <option value="">All types</option>
+      <option value="folder">Folders</option>
+      <option value="text">Text</option>
+      <option value="image">Images</option>
+      <option value="audio">Audio</option>
+      <option value="video">Video</option>
+      <option value="archive">Archives</option>
+      <option value="document">Documents</option>
+      <option value="link">Links</option>
+      <option value="other">Other</option>
+    </select>
+    <span id="shown" class="shown" aria-live="polite"></span>
+  </div>
+</div>
+
+<main class="work">
+  <div class="table" role="table" aria-label="Folder contents" id="table">
+    <div class="row head" role="row" id="head">
+      <span role="columnheader" id="h-name"><button type="button" class="sort" data-s="name">Name<svg class="ico s" aria-hidden="true"><use href="#i-sort"/></svg></button></span>
+      <span role="columnheader" class="c-type">Type</span>
+      <span role="columnheader" class="num"><button type="button" class="sort" data-s="size">Size<svg class="ico s" aria-hidden="true"><use href="#i-sort"/></svg></button></span>
+      <span role="columnheader" class="c-date"><button type="button" class="sort" data-s="date">Modified<svg class="ico s" aria-hidden="true"><use href="#i-sort"/></svg></button></span>
+    </div>
+    <div id="scroller" class="scroller" role="rowgroup">
+      <div id="spacer" class="spacer"></div>
+    </div>
+    <div id="empty" class="empty" hidden>
+      <p id="empty-title" class="empty-title"></p>
+      <p id="empty-body" class="empty-body"></p>
+      <button type="button" id="empty-action" class="btn" hidden></button>
+    </div>
+  </div>
+
+  <aside id="preview" class="preview" aria-labelledby="pv-title" hidden>
+    <div class="pv-head">
+      <svg class="ico pv-ico" aria-hidden="true"><use id="pv-ico" href="#i-other"/></svg>
+      <h2 id="pv-title"></h2>
+      <button type="button" id="pv-close" class="icon-btn" aria-label="Close preview" title="Close (Esc)"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <dl id="pv-meta" class="pv-meta"></dl>
+    <a id="pv-dl" class="btn pv-dl" href="#" download><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span>Download</span></a>
+    <div id="pv-body" class="pv-body" tabindex="0" aria-label="File contents"></div>
+  </aside>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
