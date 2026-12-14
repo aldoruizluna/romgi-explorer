@@ -195,7 +195,7 @@ function rawRowsHTML(d) {
     <div class="seg rr-pick" role="group" aria-label="${esc(__('Show the rows as'))}">${tab('fields', __('Fields'), Object.keys(e).length + 1)}${tab('files', __('Files'), d.links.length)}${tab('json', 'JSON')}</div>
     <div class="rr-pane" data-v="fields"${view === 'fields' ? '' : ' hidden'}><table class="rr-tbl rr-fields"><tbody>${fields}</tbody></table></div>
     <div class="rr-pane" data-v="files"${view === 'files' ? '' : ' hidden'}>${d.links.length ? `<table class="rr-tbl rr-files"><thead><tr><th scope="col">${__('Source')}</th><th scope="col">${__('File')}</th><th scope="col" class="r">${__('Size')}</th></tr></thead><tbody>${files}</tbody></table>` : `<div class="vt-empty">${__('No files in the catalogue.')}</div>`}</div>
-    <div class="rr-pane" data-v="json"${view === 'json' ? '' : ' hidden'}><div class="codebox"><pre>${esc(JSON.stringify({ entry: d.entry, regions: d.regions, links: d.links }, null, 2))}</pre></div></div>`;
+    <div class="rr-pane" data-v="json"${view === 'json' ? '' : ' hidden'}><div class="codebox jbox">${jsonTreeHTML({ entry: d.entry, regions: d.regions, links: d.links })}</div></div>`;
 }
 Object.assign(App.handlers, {
   cq(el) {           // pick one of the card's queries; the choice is kept for the next card
@@ -213,6 +213,110 @@ Object.assign(App.handlers, {
   'dr-sql'(el) {     // the card covers the SQL tab: close it in place (a history step would undo the switch), then open the query there
     Drawer.close({ quiet: true }); Url.pushedCard = false; Tip.hide();
     App.act({ dataset: { act: 'to-sql', sql: el.dataset.sql } });
+  },
+});
+
+/* ------------------------------------------------------------ the card's other editions: each one against this card */
+const ED_FOLD = 8;                                                      // editions shown before "Show all"
+const REGION_TAG = /^[\(\[](?:(?:USA|Europe|Japan|World|Asia|Korea|Australia)(?:,\s*)?)+[\)\]]$/;   // the region chips say these already
+const edTags = j => (App.D.titleShown(j).match(/[\(\[][^\)\]]*[\)\]]/g) || []).filter(t => !REGION_TAG.test(t));
+function sizeDelta(j, i) {
+  const E = App.D.E, a = E.sumSize[j], b = E.sumSize[i];
+  if (!a || !b) return '';
+  if (a === b) return `<span class="ed-d same">${__('same size')}</span>`;
+  const d = a - b;
+  return `<span class="ed-d ${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${fmtBytes(Math.abs(d))}</span>`;
+}
+function editionRow(j, i, best) {
+  const D = App.D, E = D.E, cur = j === i, lesser = !!(E.flags[j] & D.lesserMask), tags = edTags(j);
+  const srcs = D.comboSources(E.smask[j]);
+  const meta = [
+    E.rom[j] ? `<span class="mono">${esc(E.rom[j])}</span>` : `<span class="ed-none">${__('no serial')}</span>`,
+    `<span class="ed-src">${srcs.map(s => `<i class="sd" style="--c:${D.srcVar(s)}"></i>${esc(D.srcAbbr(s))}`).join(' ')}</span>`,
+    esc(__n(E.nl[j], '{n} link|{n} links')),
+    E.ran[j] ? `<span class="ed-ra">${icon('trophy', 11)}${E.ran[j]}</span>` : '',
+    E.artk[j] ? `<span class="ed-art">${icon('image', 11)}${__('box art')}</span>` : '',
+  ].filter(Boolean).join('<span class="ed-dot" aria-hidden="true">·</span>');
+  const pills = (cur ? `<span class="pill info">${__('This card')}</span>` : '') + (j === best ? `<span class="pill ok" data-tip="${esc(__('Browse lists this edition for the title when editions are grouped.'))}">${__('Listed in Browse')}</span>` : '');
+  const inner = `<span class="ed-l1">${regChips(D.regIds(j))}<span class="ed-t${lesser ? ' lesser' : ''}">${tags.length ? tags.map(t => `<span>${esc(t)}</span>`).join(' ') : esc(__('standard'))}</span>${pills}</span>
+    <span class="ed-z">${E.sumSize[j] ? `<b class="num">${fmtBytes(E.sumSize[j])}</b>` : '<b class="ed-none">·</b>'}${cur ? '' : sizeDelta(j, i)}</span>
+    <span class="ed-l2">${meta}</span>`;
+  return cur ? `<div class="ed cur" aria-current="true">${inner}</div>`
+    : `<button class="ed${lesser ? ' is-lesser' : ''}" data-act="open" data-i="${j}" aria-label="${esc(__('Open {title}', { title: D.titleShown(j) }))}">${inner}</button>`;
+}
+function editionsHTML(i) {
+  const D = App.D, E = D.E, fam = D.famMembers(i);
+  if (fam.length < 2) return '';
+  const rank = j => D.editionScore(j);
+  const best = fam.reduce((m, j) => (rank(j) > rank(m) ? j : m), fam[0]);
+  const others = fam.filter(j => j !== i).sort((a, b) => rank(b) - rank(a) || D.titleShown(a).localeCompare(D.titleShown(b)));
+  const regs = new Set(fam.flatMap(j => D.regIds(j))), srcs = new Set(fam.flatMap(j => D.comboSources(E.smask[j])));
+  const proper = fam.filter(j => !(E.flags[j] & D.lesserMask)).length, sizes = fam.map(j => E.sumSize[j]).filter(Boolean);
+  const facts = [__n(regs.size, '{n} region|{n} regions'), __n(srcs.size, '{n} source|{n} sources'),
+    proper < fam.length ? __('{n} demos, betas or unofficial', { n: fam.length - proper }) : '',
+    sizes.length > 1 && Math.min(...sizes) !== Math.max(...sizes) ? __('{min} to {max}', { min: fmtBytes(Math.min(...sizes)), max: fmtBytes(Math.max(...sizes)) }) : ''].filter(Boolean);
+  const open = App.ui.edsAll === i || others.length <= ED_FOLD + 1;
+  return `<section class="eds-sec"><h3 class="sec-h">${icon('layers', 14)}${__('Other editions')}<span class="eyebrow">${others.length}</span></h3>
+    <p class="eds-sum">${esc(facts.join(' · '))}</p>
+    <div class="eds">${editionRow(i, i, best)}${others.map((j, k) => (open || k < ED_FOLD ? editionRow(j, i, best) : '')).join('')}</div>
+    ${open ? '' : `<button class="btn sm ghost eds-more" data-act="edsall">${icon('chev-d', 13)}${esc(__('Show all {n}', { n: others.length }))}</button>`}
+  </section>`;
+}
+Object.assign(App.handlers, {
+  edsall() {         // for this card only: the next one opens folded again
+    const body = $('#drawer .dr-body'), top = body ? body.scrollTop : 0;
+    App.ui.edsAll = App.sel; Drawer.render();
+    const b2 = $('#drawer .dr-body'); if (b2) b2.scrollTop = top;
+  },
+});
+
+/* ------------------------------------------------------------ the raw JSON as a tree you can fold, with a note where a value needs one */
+// Notes explain a value (a platform's name, a size people can read, what a null means). An address stays plain text: no link, no copy.
+const JNOTE = {
+  'entry.rom_id': v => (v == null ? __('no serial') : ''),
+  'entry.platform': v => App.D.dims.platforms.find(p => p.id === v)?.name || '',
+  'entry.boxart_url': v => (v == null ? __('no box art matched') : ''),
+  'entry.ra_game_id': v => (v == null ? __('no RetroAchievements set') : ''),
+  'entry.ra_num_achievements': v => (v ? __n(v, '{n} achievement|{n} achievements') : ''),
+  'regions[]': v => App.D.dims.regions.find(r => r.id === v)?.name || '',
+  'links[].source_id': v => App.D.dims.sources.find(s => s.id === v)?.name || '',
+  'links[].size': v => (v ? fmtBytes(v) : ''),
+  'links[].size_str': v => (v === '' ? __('not given by the source') : ''),
+  'links[].requires_auth': v => (v ? __('login required') : __('no login')),
+  'links[].torrent_file_index': v => (v != null ? __('file #{n} in its pack', { n: String(v) }) : ''),
+  'links[].torrent_infohash': v => (v ? __('names the torrent pack') : ''),
+};
+function jsonNode(v, path, key, last) {
+  const k = key == null ? '' : `<span class="jk">${esc(JSON.stringify(key))}</span><span class="jp">: </span>`;
+  const comma = last ? '' : '<span class="jp">,</span>';
+  if (v && typeof v === 'object') {
+    const arr = Array.isArray(v), ents = arr ? v.map((x, n) => [n, x]) : Object.entries(v), [o, c] = arr ? ['[', ']'] : ['{', '}'];
+    if (!ents.length) return `<div class="jl">${k}<span class="jp">${o}${c}</span>${comma}</div>`;
+    const kids = ents.map(([kk, x], n) => jsonNode(x, arr ? path + '[]' : (path ? path + '.' : '') + kk, arr ? null : kk, n === ents.length - 1)).join('');
+    const count = arr ? __n(ents.length, '{n} item|{n} items') : __n(ents.length, '{n} field|{n} fields');
+    return `<details class="jo" open><summary class="jl">${icon('chev-d', 12)}${k}<span class="jp">${o}</span><span class="jfold"> ${esc(count)} </span><span class="jp jfold">${c}</span><span class="jfold">${comma}</span></summary>`
+      + `<div class="jkids">${kids}</div><div class="jl jend"><span class="jp">${c}</span>${comma}</div></details>`;
+  }
+  const cls = v === null ? 'jnull' : typeof v === 'number' ? 'nm' : typeof v === 'boolean' ? 'kw' : 'st';
+  const txt = v === null || typeof v !== 'string' ? String(v) : JSON.stringify(v);
+  const note = (JNOTE[path] || (() => ''))(v);
+  return `<div class="jl">${k}<span class="${cls}">${esc(txt)}</span>${comma}${note ? `<span class="jnote">${esc(note)}</span>` : ''}</div>`;
+}
+function jsonTreeHTML(obj) {
+  const notes = App.ui.jsonNotes !== false;
+  return `<div class="jbar"><button class="btn sm ghost" data-act="jnotes" aria-pressed="${notes}">${icon('info', 13)}${__('Notes')}</button>
+      <span class="sp"></span><button class="btn sm ghost" data-act="jfold" data-open="0">${__('Fold all')}</button><button class="btn sm ghost" data-act="jfold" data-open="1">${__('Unfold all')}</button></div>
+    <div class="jtree${notes ? '' : ' no-notes'}">${jsonNode(obj, '', null, true)}</div>`;
+}
+Object.assign(App.handlers, {
+  jnotes(el) {
+    const on = el.getAttribute('aria-pressed') !== 'true';
+    App.ui.jsonNotes = on; App.saveUI(); el.setAttribute('aria-pressed', String(on));
+    el.closest('.rr-pane').querySelector('.jtree').classList.toggle('no-notes', !on);
+  },
+  jfold(el) {        // the top object stays open, so folding all leaves entry, regions and links as three lines
+    const open = el.dataset.open === '1', all = $$('.jtree details', el.closest('.rr-pane'));
+    all.forEach((d, n) => { d.open = open || n === 0; });
   },
 });
 
@@ -355,8 +459,7 @@ const Drawer = {
     const i = App.sel, { D } = App, E = D.E, L = D.L, p = D.platformOf(i), slug = D.slugOf(i), fixed = D.fixTitle(i);
     const flags = D.flagLabels(i), regs = D.regIds(i), g = D.groupOf(i), [a, z] = D.entryLinks(i);
     const url = D.caps.art ? D.artUrl(i) : null;
-    const eds = D.famMembers(i).filter(j => j !== i), pics = picsOf(i).filter(p => !DEAD_PICS.has(p.url));
-    const edLabel = j => { const tags = (D.titleShown(j).match(/[\(\[][^\)\]]*[\)\]]/g) || []).join(' '); return tags || __('standard'); };
+    const pics = picsOf(i).filter(p => !DEAD_PICS.has(p.url));
     const srcs = D.comboSources(E.smask[i]);
     const links = [];
     for (let l = a; l < z; l++) links.push(l);
@@ -394,7 +497,7 @@ const Drawer = {
         <section><h3 class="sec-h">${icon('link', 14)}${__('Links')}<span class="eyebrow">${esc(__('{n} in the catalogue', { n: links.length }))}</span></h3><div class="lk">${lk}</div>
           ${D.caps.sql && !why ? '' : `<div class="notice info" style="margin-top:10px">${icon('info', 16)}<div>${why ? `<b>${esc(why)}</b> ` : ''}${__('File names, URLs and raw rows appear when the explorer runs locally against the database.')}</div></div>`}</section>
         ${g ? `<section><h3 class="sec-h">${icon('disc', 14)}${__('Disc set')}<span class="eyebrow">${esc(g.title)}</span></h3><div class="sib">${g.members.map(([j, lab]) => `<button class="${j === i ? 'cur' : ''}" data-act="open" data-i="${j}">${esc(lab)}</button>`).join('')}</div></section>` : ''}
-        ${eds.length ? `<section><h3 class="sec-h">${icon('layers', 14)}${__('Other editions')}<span class="eyebrow">${eds.length}</span></h3><div class="eds">${eds.map(j => `<button class="ed" data-act="open" data-i="${j}">${regChips(D.regIds(j))}<span class="ed-t">${esc(edLabel(j))}</span><span class="ed-s">${D.comboSources(E.smask[j]).map(s => `<i class="sd" style="--c:${D.srcVar(s)}"></i>`).join('')}</span><span class="num ed-z">${E.sumSize[j] ? fmtBytes(E.sumSize[j]) : '·'}</span></button>`).join('')}</div></section>` : ''}
+        ${editionsHTML(i)}
         ${why ? '' : `${cardSqlHTML(i)}
         <section class="raw" hidden></section>`}
       </div>`;

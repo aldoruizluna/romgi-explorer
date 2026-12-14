@@ -51,7 +51,9 @@ In a card, a source's name under "Offered by" and in Links opens that source's o
 delivers, the platforms it declares and its site. The explorer links to a source, never to one of its files.
 A card's "This entry in SQL" offers ready queries for that entry (the entry with its platform, its files, regions, editions, disc
 set and torrent packs), each with Copy and Open in SQL; none reads a file's address. Run locally, its Raw rows show the entry's fields
-as a table with their types, its files with source, size in bytes and place in a pack, and the JSON the server sent.
+as a table with their types, its files with source, size in bytes and place in a pack, and the JSON the server sent as a tree
+you can fold, with a note where a value needs one (a platform's name, a readable size, what a null means). Other editions sets each
+edition against the card: its tags, serial, sources, links, achievements, box art and how its size differs, best release first.
 
 `folder-browser/` is a separate, dependency-free tool that serves a read-only, searchable view of any folder:
 `./folder-browser/run.sh /path/to/folder` (see [folder-browser/README.md](folder-browser/README.md)).
