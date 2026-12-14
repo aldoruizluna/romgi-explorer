@@ -49,6 +49,9 @@ to one row, `#list?lg=<group>&lr=<rank>`, opens its card directly, which is how 
 
 In a card, a source's name under "Offered by" and in Links opens that source's own card in the Sources tab: who it is, how it
 delivers, the platforms it declares and its site. The explorer links to a source, never to one of its files.
+A card's "This entry in SQL" offers ready queries for that entry (the entry with its platform, its files, regions, editions, disc
+set and torrent packs), each with Copy and Open in SQL; none reads a file's address. Run locally, its Raw rows show the entry's fields
+as a table with their types, its files with source, size in bytes and place in a pack, and the JSON the server sent.
 
 `folder-browser/` is a separate, dependency-free tool that serves a read-only, searchable view of any folder:
 `./folder-browser/run.sh /path/to/folder` (see [folder-browser/README.md](folder-browser/README.md)).

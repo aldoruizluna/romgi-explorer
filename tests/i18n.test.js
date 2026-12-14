@@ -125,7 +125,7 @@ const es = { ...esHosted, ...esLocal };
 const names = s => [...s.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join(',');
 const tags = s => [...s.matchAll(/<\/?([a-z0-9]+)/gi)].map(m => m[1].toLowerCase()).sort().join(',');
 // terms a Spanish speaker uses as they are: a name, a file format, or a word the Spanish borrows
-const SAME_OK = new Set(['Total', 'RetroAchievements', 'Aftermarket', 'Xbox Live', 'Nintendo digital', '{label}: {title}']);
+const SAME_OK = new Set(['Total', 'RetroAchievements', 'Aftermarket', 'Xbox Live', 'Nintendo digital', '{label}: {title}', '{n} bytes']);
 const ENGLISH = /(?<!\p{L})(the|and|with|from|that|this|your|for|are|is|of the|in the|not|you|can)(?!\p{L})/u;      // \b would see a letter with an accent as a word edge
 let translated = 0, missing = [];
 for (const [k, v] of all) {
