@@ -161,7 +161,7 @@ App.views.list = {
         : r.match === 'none' ? `<a class="btn sm ghost" href="${esc(this.searchHref(r))}" aria-label="${esc(__('Search the catalogue for {title}', { title: r.title }))}">${icon('search', 13)}<span>${__('Search')}</span></a>` : '';
       return `<tr class="${can ? 'can' : ''}${App.sel != null && App.sel === i ? ' sel' : ''}"${can ? ` data-act="ls-open" data-i="${i}"` : ''} data-rank="${r.rank}">
         <td class="rk num">${r.rank}</td>
-        <td class="tt"><span class="ls-tt">${esc(r.title)}</span>${g ? '' : `<span class="ls-grp muted">${esc(r.group.name)}</span>`}</td>
+        <td class="tt"><span class="ls-tt">${esc(r.title)}</span>${g ? '' : `<span class="ls-grp muted">${esc(r.group.name)}</span>`}${r.note ? `<span class="ls-rnote muted">${esc(r.note)}</span>` : ''}</td>
         <td class="st">${st ? `<span class="ls-chip t-${st.tone}">${esc(st.label)}</span>` : ''}</td>
         <td class="cat">${cat}</td>
         <td class="ac">${act}</td></tr>`;

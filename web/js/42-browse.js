@@ -273,6 +273,7 @@ const Drawer = {
     } catch { return null; }
   },
   render() {
+    const srcBtn = s => `<button class="src-lnk" data-act="srcinfo" data-s="${s}" aria-label="${esc(__('About {source}', { source: App.D.dims.sources[s].name }))}" data-tip="${esc(__('About {source}', { source: App.D.dims.sources[s].name }))}">${esc(App.D.dims.sources[s].short)}</button>`;   // the source's own card in the Sources tab, never a file
     const why = this.withheld = withheld();
     const i = App.sel, { D } = App, E = D.E, L = D.L, p = D.platformOf(i), slug = D.slugOf(i), fixed = D.fixTitle(i);
     const flags = D.flagLabels(i), regs = D.regIds(i), g = D.groupOf(i), [a, z] = D.entryLinks(i);
@@ -284,7 +285,7 @@ const Drawer = {
     for (let l = a; l < z; l++) links.push(l);
     const lk = links.map(l => {
       const pk = L.pack[l], s = L.src[l];
-      return `<div class="lk-row" data-l="${l}"><span>${D.srcDot(s)}</span><div class="main"><div class="l1"><b>${esc(D.dims.sources[s].short)}</b><span class="cp">${esc(D.dims.typeNames[L.type[l]])}</span><span class="cp">${esc(D.dims.formats[L.fmt[l]] || __('blank'))}</span></div>
+      return `<div class="lk-row" data-l="${l}"><span>${D.srcDot(s)}</span><div class="main"><div class="l1"><b>${srcBtn(s)}</b><span class="cp">${esc(D.dims.typeNames[L.type[l]])}</span><span class="cp">${esc(D.dims.formats[L.fmt[l]] || __('blank'))}</span></div>
         ${why ? '' : `<div class="l2">${pk >= 0 ? esc(L.tidx[l] >= 0 ? __('torrent pack: {pack}, file #{n}', { pack: D.dims.packs[pk].label, n: String(L.tidx[l]) }) : __('torrent pack: {pack}', { pack: D.dims.packs[pk].label })) : __('direct download')}</div><div class="l2 more"></div>`}</div>
         <div class="sz">${sizeText(L.size[l], L.sb[l] === 6)}</div></div>`;
     }).join('');
@@ -307,7 +308,7 @@ const Drawer = {
         <dl class="facts">
           <div><dt>${__('Platform')}</dt><dd>${esc(p.name)}<br><span class="muted">${esc(D.dims.brands[p.brand])}</span></dd></div>
           <div><dt>${__('Serial (rom_id)')}</dt><dd class="mono">${esc(E.rom[i]) || `<span class="muted">${__('none')}</span>`}</dd></div>
-          <div><dt>${__('Offered by')}</dt><dd>${srcs.map(s => `<div style="display:flex;gap:7px;align-items:center">${D.srcDot(s)}${esc(D.dims.sources[s].short)}</div>`).join('')}</dd></div>
+          <div><dt>${__('Offered by')}</dt><dd>${srcs.map(s => `<div style="display:flex;gap:7px;align-items:center">${D.srcDot(s)}${srcBtn(s)}</div>`).join('')}</dd></div>
           <div><dt>${__('Indexed size')}</dt><dd class="num">${E.sumSize[i] ? fmtBytes(E.sumSize[i]) : `<span class="muted">${__('n/a')}</span>`}<br><span class="muted">${esc(__n(E.nl[i], '{n} link, suspect sizes left out|{n} links, suspect sizes left out'))}</span></dd></div>
           ${E.ra[i] ? `<div><dt>RetroAchievements</dt><dd><a href="https://retroachievements.org/game/${E.ra[i]}" target="_blank" rel="noopener">${esc(__('Game {id}', { id: String(E.ra[i]) }))} ${icon('ext', 12)}</a><br><span class="muted">${esc(__n(E.ran[i], '{n} achievement|{n} achievements'))}</span></dd></div>` : ''}
           <div><dt>${__('Box art')}</dt><dd>${[__('None matched'), 'GameTDB', 'libretro'][E.artk[i]]}</dd></div>

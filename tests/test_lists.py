@@ -97,7 +97,7 @@ def main():
         "title": "Test list", "statuses": {"have": "Have", "want": {"label": "Want", "tone": "warn"}},
         "groups": [
             {"name": "SNES", "platforms": ["snes"], "source": "http://top50.localhost:8790/#p=snes", "rows": [
-                {"title": "Star Pilot", "status": "have", "source": "https://example.com/x"},
+                {"title": "Star Pilot", "status": "have", "source": "https://example.com/x", "note": "  on the card:\n star_pilot.sfc " + "x" * 300},
                 "Cafe Racer and Friends",
                 "Moon Quest",
                 "River Run",
@@ -117,12 +117,15 @@ def main():
                 "Ace Wing: Space Duel",
                 "David Crane's Moon Quest",
             ]},
-            {"name": "Nowhere", "platforms": ["vectron"], "source": "https://example.com/", "rows": ["Star Pilot"]},
+            {"name": "Nowhere", "platforms": ["vectron"], "source": "https://example.com/", "rows": [{"title": "Star Pilot", "note": 7}]},
         ]})
     lst = lists.load_list(lst_path)
     check("a group's loopback source is kept", lst["groups"][0]["source"] == "http://top50.localhost:8790/#p=snes")
     check("a group's outside source is dropped", lst["groups"][1]["source"] is None)
     check("a row's outside source is dropped", lst["groups"][0]["rows"][0]["source"] is None)
+    note = lst["groups"][0]["rows"][0]["note"]
+    check("a row's note keeps one line, capped", note.startswith("on the card: star_pilot.sfc x") and len(note) == lists.NOTE_MAX, note)
+    check("a note that is not text is dropped", lst["groups"][1]["rows"][0]["note"] == "" and lst["groups"][0]["rows"][1]["note"] == "")
     res = lists.match_list(db, lst)
     rows = {r["title"]: r for r in res["groups"][0]["rows"]}
     sp = rows["Star Pilot"]

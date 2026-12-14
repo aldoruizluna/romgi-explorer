@@ -414,6 +414,7 @@
   "{n} platform declared|{n} platforms declared": "{n} plataforma declarada|{n} plataformas declaradas",
   "Health check {when}: {entries} entries and {links} links seen{reason}.": "Revisión de estado del {when}: {entries} entradas y {links} enlaces vistos{reason}.",
   "Slice to this source": "Segmentar por esta fuente",
+  "About {source}": "Acerca de {source}",
   "Entries found only here": "Entradas que solo están aquí",
   "Offered by every source listed.": "Ofrecido por todas las fuentes mencionadas.",
   "Offered only by this source.": "Ofrecido solo por esta fuente.",

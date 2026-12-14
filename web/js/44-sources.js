@@ -13,7 +13,7 @@ App.views.sources = {
       const delivery = man.delivery === 'torrent' || caps.includes('torrent_distribution') ? __('BitTorrent, one file at a time') : caps.includes('http_range_resume') ? __('HTTP, resumable') : 'HTTP';
       const plats = (man.platforms || []).map(p => p.toUpperCase());
       const status = h ? `<span class="pill ${h.status === 'ok' ? 'ok' : 'serious'}" data-tip="${esc(__('Checked {when}', { when: utc(h.last_checked) }))}">${icon(h.status === 'ok' ? 'check-c' : 'alert', 13)}${esc(h.status === 'ok' ? __('Online') : __(h.status))}</span>` : `<span class="pill">${__('Unknown')}</span>`;
-      return `<section class="card src-card" style="--c:${D.srcVar(i)}">
+      return `<section class="card src-card" data-s="${i}" style="--c:${D.srcVar(i)}">
         <div class="card-h"><div style="display:flex;align-items:center;gap:11px"><i class="sd big"></i><div><h3>${esc(s.name)}</h3><p><a href="${esc(s.homepage)}" target="_blank" rel="noopener">${esc(hostOf(s.homepage))} ${icon('ext', 11)}</a></p></div></div><div class="acts">${status}</div></div>
         <div class="src-stats">
           <div><div class="l">${__('Links in view')}</div><div class="v num">${fmtN(links[i])}</div><div class="s num">${__('of {total}', { total: baseL[i] })}</div></div>
@@ -77,5 +77,13 @@ App.views.sources = {
 };
 Object.assign(App.handlers, {
   srconly(el) { App.S.applyPreset({ grain: 'entries', avail: [1 << +el.dataset.i] }); store.set('grain', 'entries'); },
+  srcinfo(el) {   // from a catalogue card: show the source's own card (who it is, how it delivers, its site), not a file
+    // close the card in place: a plain close steps back through history when the card added an entry, and that late step would undo
+    // the switch to Sources. Showing Sources pushes its own entry, so Back returns to the card.
+    const s = +el.dataset.s; Drawer.close({ quiet: true }); Url.pushedCard = false; Tip.hide(); App.show('sources');
+    const card = $(`#view .src-card[data-s="${s}"]`); if (!card) return;
+    card.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    card.classList.remove('hl'); void card.offsetWidth; card.classList.add('hl'); card.setAttribute('tabindex', '-1'); card.focus({ preventScroll: true });
+  },
   packsall() { App.ui.packsAll = !App.ui.packsAll; App.saveUI(); App.renderView(); },
 });
