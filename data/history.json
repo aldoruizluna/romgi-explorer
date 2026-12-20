@@ -674,5 +674,18 @@
   "size": 57987445,
   "uncompressed": 309112832,
   "schema": 4
+ },
+ {
+  "commit": "a75a824f",
+  "date": "2026-12-20T05:07:32Z",
+  "version": "20261220",
+  "entries": 244716,
+  "links": 434808,
+  "platforms": 51,
+  "sources": 4,
+  "ra": 10028,
+  "size": 57987673,
+  "uncompressed": 309112832,
+  "schema": 4
  }
 ]
